@@ -102,6 +102,10 @@ const OPERATION_LABELS: Record<string, string> = {
   batchSummarize: '批量摘要',
   singleSummary: '单条摘要',
   topicAggregation: '主题聚合',
+  // 设置页「效果测试」用的 operation：与生产消耗分开记，
+  // 但在仪表盘上必须有人话名字，否则显示成 batchSummaryTest 这种裸标识
+  singleSummaryTest: '单条摘要测试',
+  batchSummaryTest: '批量摘要测试',
 }
 const aiModelLabel = process.env.NEXT_PUBLIC_AI_MODEL || 'deepseek-v4-flash'
 
