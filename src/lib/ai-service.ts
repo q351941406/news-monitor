@@ -12,6 +12,9 @@ import {
   DEFAULT_GITHUB_SINGLE_SUMMARY_TEMPLATE,
   buildGithubSingleSummaryVars,
   renderTemplate,
+  DEFAULT_BATCH_SUMMARY_TEMPLATE,
+  buildBatchSummaryVars,
+  getBatchTemplateConfig,
 } from './prompts'
 import { z } from 'zod'
 
@@ -32,9 +35,14 @@ export interface TopicGroup {
 // ─── 接口 ───────────────────────────────────────────────
 
 export interface AIService {
-  /** 批量生成摘要：对 items 分批，每批调一次 LLM */
+  /**
+   * 批量生成摘要：对 items 分批，每批调一次 LLM。
+   * `source` 决定用哪套提示词模板（见 prompts.ts 的 BATCH_SUMMARY_TEMPLATES_BY_SOURCE）；
+   * 未登记/省略时回落到通用默认模板。
+   */
   generateBatchSummary(
     items: Array<{ id: string; title: string | null; rawData: unknown }>,
+    source?: string,
   ): Promise<BatchSummaryResult[]>
   /**
    * 单条详细摘要：一条内容一个 prompt，rawData 全量喂给 AI（如 readme）。
@@ -196,6 +204,7 @@ async function resolveSingleSummaryTemplate(): Promise<string> {
 /** 测试用：清空提示词模板缓存（避免用例间互相污染） */
 export function __resetPromptCacheForTest(): void {
   cachedSingleSummaryTemplate = null
+  batchTemplateCache.clear()
 }
 
 async function buildSingleSummaryPrompt(item: {
@@ -214,34 +223,65 @@ async function buildSingleSummaryPrompt(item: {
   )
 }
 
-function buildBatchPrompt(
-  items: Array<{ id: string; title: string | null; rawData: unknown }>,
-): string {
-  const content = items
-    .map((item, i) => {
-      const data = item.rawData as Record<string, unknown>
-      let keyInfo = ''
-      if (data.description) keyInfo += `描述: ${data.description}\n`
-      if (data.tagline) keyInfo += `标语: ${data.tagline}\n`
-      if (data.text) keyInfo += `内容: ${data.text}\n`
-      if (data.language) keyInfo += `语言: ${data.language}\n`
-      if (data.stars) keyInfo += `Stars: ${data.stars}\n`
-      return `[${i + 1}] ID: ${item.id}
-标题: ${item.title || '无'}
-${keyInfo}`
-    })
-    .join('\n---\n')
+/**
+ * 批量摘要模板缓存（按 key）。
+ *
+ * 与单条摘要同样的取舍：一次运行会逐批调用，每批都查库是浪费；
+ * 60s 内复用，后台改完设置最多 60s 生效。
+ */
+const batchTemplateCache = new Map<string, { template: string; fetchedAt: number }>()
 
-  return `请用中文详细分析以下 ${items.length} 条内容。
-${content}
-要求：
-- 每条返回 id、摘要、重点
-- 摘要：详细概括核心内容，包含关键背景和上下文
-- 重点：提取所有重要细节、技术要点、应用场景
-严格按以下 JSON 结构输出（顶层 key 必须是 results，数组里每个对象三个字段）：
-{"results":[{"id":"完整ID","summary":"一句话概括","details":"补充信息"}]}
-- 保留原文中的具体数据、技术术语、关键信息
-- 按顺序返回，不要遗漏任何一条`
+async function resolveBatchSummaryTemplate(source: string | undefined): Promise<string> {
+  const config = getBatchTemplateConfig(source)
+  const key = config?.key
+  const fallback = config?.defaultTemplate ?? DEFAULT_BATCH_SUMMARY_TEMPLATE
+  if (!key) return fallback
+
+  const now = Date.now()
+  const cached = batchTemplateCache.get(key)
+  if (cached && now - cached.fetchedAt < PROMPT_CACHE_TTL_MS) return cached.template
+
+  // prompt-repo 读失败时返回 null（内部已吞错）；此处再兜一层，
+  // 任何异常都回退默认模板：提示词只是配置，读不到不该阻断 AI
+  let custom: string | null = null
+  try {
+    custom = await getCustomPromptTemplate(key)
+  } catch (err) {
+    console.warn('[ai-service] 批量提示词模板读取失败，回退默认模板:', err)
+  }
+  const template = custom ?? fallback
+  batchTemplateCache.set(key, { template, fetchedAt: now })
+  return template
+}
+
+/** 按源渲染出本批的完整 prompt（生产与设置页效果测试共用同一条链路） */
+export async function buildBatchPromptForSource(
+  items: Array<{ id: string; title: string | null; rawData: unknown }>,
+  source?: string,
+): Promise<string> {
+  const template = await resolveBatchSummaryTemplate(source)
+  const sourceName = getBatchTemplateConfig(source)?.sourceName ?? '内容'
+  return renderTemplate(template, buildBatchSummaryVars(items, sourceName))
+}
+
+/** 用给定 prompt 直接跑一次批量摘要（效果测试与生产共用） */
+export async function runBatchSummaryPrompt(
+  prompt: string,
+  opts: { maxRetries?: number; operation?: string; timeoutMs?: number } = {},
+): Promise<{ results: BatchSummaryResult[]; raw: string } | null> {
+  const { maxRetries = 3, operation = 'batchSummarize', timeoutMs } = opts
+  const model = createClient()
+  const abortSignal = timeoutMs ? AbortSignal.timeout(timeoutMs) : undefined
+  const output = await callAIWithRetry(
+    model,
+    batchSchema,
+    prompt,
+    maxRetries,
+    MAX_OUTPUT_TOKENS,
+    operation,
+    abortSignal,
+  )
+  return output?.data?.results ? { results: output.data.results, raw: output.rawText } : null
 }
 
 function buildTopicPrompt(
@@ -429,7 +469,7 @@ export function createAIService(): AIService {
   const model = createClient()
 
   return {
-    async generateBatchSummary(items) {
+    async generateBatchSummary(items, source) {
       if (items.length === 0) return []
 
       const batches = splitBatches(items, (item) => estimateTokens(JSON.stringify(item.rawData)))
@@ -437,8 +477,10 @@ export function createAIService(): AIService {
 
       for (let i = 0; i < batches.length; i++) {
         const batch = batches[i]
-        console.log(`  Batch ${i + 1}/${batches.length} (${batch.length} items)`)
-        const prompt = buildBatchPrompt(batch)
+        console.log(
+          `  Batch ${i + 1}/${batches.length} (${batch.length} items) [${source ?? 'generic'}]`,
+        )
+        const prompt = await buildBatchPromptForSource(batch, source)
 
         const output = await callAIWithRetry(
           model,

@@ -529,3 +529,55 @@ describe('AIService —— 错误诊断分支', () => {
     expect(result).toEqual(okResult)
   }, 20000)
 })
+
+describe('AIService —— 批量摘要按源选模板', () => {
+  it('传 source 时用该源的变量渲染（source_name 进 prompt）', async () => {
+    vi.mocked(generateText).mockResolvedValueOnce(
+      mockGenTextResult({ results: [{ id: 'x:1', summary: 's', details: 'd' }] }),
+    )
+    __resetPromptCacheForTest()
+    vi.mocked(getCustomPromptTemplate).mockResolvedValueOnce('为 {{source_name}} 分析 {{count}} 条')
+    const service = createAIService()
+    await service.generateBatchSummary(
+      [{ id: 'x:1', title: 'A', rawData: { text: 't' } }],
+      'twitter',
+    )
+    const prompt = (vi.mocked(generateText).mock.calls[0][0] as { prompt: string }).prompt
+    // callAIWithRetry 会在末尾追加 JSON 格式约束，故用 contains 断言模板本体
+    expect(prompt).toContain('为 X / Twitter 分析 1 条')
+  })
+
+  it('未登记的源回落到通用默认模板（不静默漏数据）', async () => {
+    vi.mocked(generateText).mockResolvedValueOnce(
+      mockGenTextResult({ results: [{ id: 'h:1', summary: 's', details: 'd' }] }),
+    )
+    __resetPromptCacheForTest()
+    vi.mocked(getCustomPromptTemplate).mockResolvedValue(null)
+    const service = createAIService()
+    await service.generateBatchSummary(
+      [{ id: 'h:1', title: 'A', rawData: { text: 't' } }],
+      'hackernews',
+    )
+    const prompt = (vi.mocked(generateText).mock.calls[0][0] as { prompt: string }).prompt
+    expect(prompt).toContain('请用中文详细分析以下 1 条内容。')
+    expect(prompt).toContain('内容: t')
+    // 未登记源不查库（没有对应 key）
+    expect(getCustomPromptTemplate).not.toHaveBeenCalled()
+  })
+
+  it('模板读取抛错时回退默认模板，不阻断 AI 调用', async () => {
+    vi.mocked(generateText).mockResolvedValueOnce(
+      mockGenTextResult({ results: [{ id: 'ph:1', summary: 's', details: 'd' }] }),
+    )
+    __resetPromptCacheForTest()
+    vi.mocked(getCustomPromptTemplate).mockRejectedValueOnce(new Error('db down'))
+    const service = createAIService()
+    const result = await service.generateBatchSummary(
+      [{ id: 'ph:1', title: 'A', rawData: { tagline: 'tg' } }],
+      'producthunt',
+    )
+    expect(result).toHaveLength(1)
+    const prompt = (vi.mocked(generateText).mock.calls[0][0] as { prompt: string }).prompt
+    expect(prompt).toContain('标语: tg')
+  })
+})

@@ -110,7 +110,7 @@ async function processBatch(source: string): Promise<number> {
     return successCount
   }
   // 其他 source：批量模式（内部分批、重试）
-  const results = await aiService.generateBatchSummary(allItems)
+  const results = await aiService.generateBatchSummary(allItems, source)
   if (!results || results.length === 0) {
     console.log('  ❌ No results generated')
     // 有待处理数据却 0 产出 = AI 侧不可用，必须让 run 失败以便告警

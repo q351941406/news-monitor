@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import PromptEditor from '../PromptEditor'
 
 const payload = {
@@ -480,6 +480,219 @@ describe('PromptEditor —— 分支覆盖', () => {
     render(<PromptEditor />)
     await waitFor(() => {
       expect(screen.getByText('unknown-key')).toBeInTheDocument()
+    })
+  })
+})
+
+/**
+ * 多页签（GitHub 单条 / X 批量 / PH 批量）
+ *
+ * 关键不变量：
+ * - 三套模板各存各的草稿，切页签不丢未保存内容
+ * - 批量页签**没有**链接输入框（一次抓 N 条，数据来自库里）——只有一个按钮
+ * - 批量测试的请求体带的是当前草稿 + 固定 20 条
+ */
+describe('PromptEditor —— 批量页签', () => {
+  beforeEach(() => {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('页签齐全，默认停在 GitHub 单条', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    mockFetchOnce(200, payload)
+    render(<PromptEditor />)
+    await screen.findByLabelText(/模板正文/)
+    expect(screen.getByRole('tab', { name: 'GitHub 单条' })).toHaveAttribute(
+      'aria-selected',
+      'true',
+    )
+    expect(screen.getByRole('tab', { name: 'X 批量' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'PH 批量' })).toBeInTheDocument()
+  })
+
+  it('切到 X 批量：按 key 取模板，且没有链接输入框、只有按钮', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    const fetchMock = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            ...payload,
+            key: 'twitter-batch-summary',
+            template: '批量模板 {{count}}',
+            variables: [{ name: 'items', desc: '条目块' }],
+          }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PromptEditor />)
+    await screen.findByLabelText(/模板正文/)
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe(
+        '批量模板 {{count}}',
+      )
+    })
+    expect(fetchMock.mock.calls[1][0]).toContain('key=twitter-batch-summary')
+    // 批量不需要粘链接
+    expect(screen.queryByLabelText('测试用 GitHub 仓库链接')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '跑一次（20 条）' })).toBeInTheDocument()
+  })
+
+  it('切页签不丢各页签的未保存草稿', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    const fetchMock = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批量默认' }),
+      })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PromptEditor />)
+    const githubArea = await screen.findByLabelText(/模板正文/)
+    fireEvent.change(githubArea, { target: { value: 'GitHub 草稿' } })
+
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('批量默认')
+    })
+    fireEvent.change(screen.getByLabelText(/模板正文/), { target: { value: 'X 草稿' } })
+    fireEvent.click(screen.getByRole('tab', { name: 'GitHub 单条' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('GitHub 草稿')
+    })
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    await waitFor(() => {
+      expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('X 草稿')
+    })
+  })
+
+  it('批量测试：一次点击发请求，逐条展示摘要并标出漏条', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    const fetchMock = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批 {{items}}' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            sourceName: 'X / Twitter',
+            itemCount: 2,
+            results: [{ id: 'x:1', title: '@a', summary: '摘要一', details: '详情一' }],
+            missing: [{ id: 'x:2', title: '@b' }],
+            raw: '{"results":[]}',
+            renderedPrompt: '完整批量 prompt',
+            durationMs: 2500,
+          }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PromptEditor />)
+    await screen.findByLabelText(/模板正文/)
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    const runBtn = await screen.findByRole('button', { name: '跑一次（20 条）' })
+    fireEvent.click(runBtn)
+
+    // 左列表 + 右详情：右栏默认渲染第一条的全文，列表里同时也显示摘要（截断）
+    await waitFor(() => {
+      expect(screen.getByRole('navigation', { name: '测试结果条目列表' })).toBeInTheDocument()
+    })
+    expect(screen.getAllByText('摘要一').length).toBeGreaterThan(0)
+    expect(screen.getByText('详情一')).toBeInTheDocument()
+    // 元信息与漏条信号在头部，不再是一段长提示
+    expect(screen.getByText(/取 2 条 · 模型返回 1 条/)).toBeInTheDocument()
+    expect(screen.getByText('漏 1 条')).toBeInTheDocument()
+    expect(screen.getByText('完整批量 prompt')).toBeInTheDocument()
+    const sent = JSON.parse(fetchMock.mock.calls[2][1].body as string)
+    expect(sent).toMatchObject({ key: 'twitter-batch-summary', limit: 20 })
+  })
+
+  it('批量结果：点列表切条目，右栏换成对应全文；漏条也能点开看说明', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    const fetchMock = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批 {{items}}' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () =>
+          Promise.resolve({
+            sourceName: 'X / Twitter',
+            itemCount: 3,
+            results: [
+              { id: 'x:1', title: '第一条', summary: '摘要一', details: '详情一' },
+              { id: 'x:3', title: '第三条', summary: '摘要三', details: '详情三' },
+            ],
+            missing: [{ id: 'x:2', title: '第二条' }],
+            raw: '{}',
+            renderedPrompt: 'p',
+            durationMs: 1000,
+          }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PromptEditor />)
+    await screen.findByLabelText(/模板正文/)
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(await screen.findByRole('button', { name: '跑一次（20 条）' }))
+
+    const nav = await screen.findByRole('navigation', { name: '测试结果条目列表' })
+    // 切换到第三条：右栏详情随之改变
+    fireEvent.click(within(nav).getByText('第三条'))
+    await waitFor(() => {
+      expect(screen.getByText('详情三')).toBeInTheDocument()
+    })
+    expect(screen.queryByText('详情一')).not.toBeInTheDocument()
+
+    // 漏条在列表里标出，点开有明确解释（而不是空白页）
+    fireEvent.click(within(nav).getByText('模型未返回'))
+    await waitFor(() => {
+      expect(screen.getByText(/模型没有返回这一条的结果/)).toBeInTheDocument()
+    })
+  })
+
+  it('批量测试 409（库内无数据）直接展示服务端人话', async () => {
+    localStorage.setItem('news_monitor_admin_token', 't')
+    const fetchMock = vi.fn()
+    fetchMock
+      .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve({ ...payload, key: 'twitter-batch-summary' }),
+      })
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 409,
+        json: () => Promise.resolve({ error: '库里还没有 X / Twitter 的原始数据，先跑一次抓取' }),
+      })
+    vi.stubGlobal('fetch', fetchMock)
+    render(<PromptEditor />)
+    await screen.findByLabelText(/模板正文/)
+    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(await screen.findByRole('button', { name: '跑一次（20 条）' }))
+    await waitFor(() => {
+      expect(
+        screen.getByText('库里还没有 X / Twitter 的原始数据，先跑一次抓取'),
+      ).toBeInTheDocument()
     })
   })
 })

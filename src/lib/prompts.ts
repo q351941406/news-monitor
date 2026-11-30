@@ -136,3 +136,150 @@ export function buildGithubSingleSummaryVars(
     readme_block: readmeBlock,
   }
 }
+
+// ─── 批量摘要模板（X / Product Hunt）──────────────────────
+//
+// 为什么按源分 key（而不是共用一套）：X 是推文（短文本 + 点赞转发），
+// PH 是产品（标语 + 描述 + 票数），两类内容的「值得说什么」完全不同。
+// 共用一个模板意味着为 X 调的措辞会同时改变 PH 的产出。
+// 未登记的源回落到 DEFAULT_BATCH_SUMMARY_TEMPLATE（与历史硬编码逐字等价），
+// 新增数据源时只需在 BATCH_SUMMARY_TEMPLATES_BY_SOURCE 里加一行。
+
+export const TWITTER_BATCH_SUMMARY_KEY = 'twitter-batch-summary'
+export const PRODUCTHUNT_BATCH_SUMMARY_KEY = 'producthunt-batch-summary'
+
+/**
+ * 批量摘要的默认模板。
+ *
+ * 与历史硬编码（ai-service.ts 的 buildBatchPrompt 正文）逐字等价，
+ * 只是把条数/条目块换成了 `{{变量}}` —— 未定制时 AI 行为零回归。
+ */
+export const DEFAULT_BATCH_SUMMARY_TEMPLATE = `请用中文详细分析以下 {{count}} 条内容。
+{{items}}
+要求：
+- 每条返回 id、摘要、重点
+- 摘要：详细概括核心内容，包含关键背景和上下文
+- 重点：提取所有重要细节、技术要点、应用场景
+严格按以下 JSON 结构输出（顶层 key 必须是 results，数组里每个对象三个字段）：
+{"results":[{"id":"完整ID","summary":"一句话概括","details":"补充信息"}]}
+- 保留原文中的具体数据、技术术语、关键信息
+- 按顺序返回，不要遗漏任何一条`
+
+/** 批量摘要模板的变量说明（设置页展示） */
+export const BATCH_SUMMARY_VARIABLES: Array<{ name: string; desc: string }> = [
+  { name: 'source_name', desc: '数据源显示名，如「X / Twitter」「Product Hunt」' },
+  { name: 'count', desc: '本次要分析的条数' },
+  { name: 'items', desc: '已排版好的条目块（每条含 ID / 标题 / 可用的字段行，缺失项自动省略）' },
+]
+
+/** 一个批量源用哪套模板。新增数据源：加一行即可，别处无需改动 */
+export interface BatchSummaryTemplateConfig {
+  key: string
+  sourceName: string
+  defaultTemplate: string
+  variables: Array<{ name: string; desc: string }>
+}
+
+export const BATCH_SUMMARY_TEMPLATES_BY_SOURCE: Record<string, BatchSummaryTemplateConfig> = {
+  twitter: {
+    key: TWITTER_BATCH_SUMMARY_KEY,
+    sourceName: 'X / Twitter',
+    defaultTemplate: DEFAULT_BATCH_SUMMARY_TEMPLATE,
+    variables: BATCH_SUMMARY_VARIABLES,
+  },
+  producthunt: {
+    key: PRODUCTHUNT_BATCH_SUMMARY_KEY,
+    sourceName: 'Product Hunt',
+    defaultTemplate: DEFAULT_BATCH_SUMMARY_TEMPLATE,
+    variables: BATCH_SUMMARY_VARIABLES,
+  },
+}
+
+/** 按源取模板配置；未登记的源返回 null（调用方回落到默认模板） */
+export function getBatchTemplateConfig(
+  source: string | undefined,
+): BatchSummaryTemplateConfig | null {
+  if (!source) return null
+  return BATCH_SUMMARY_TEMPLATES_BY_SOURCE[source] ?? null
+}
+
+export interface BatchItemLike {
+  id: string
+  title: string | null
+  rawData: unknown
+}
+
+/**
+ * 把 N 条内容排版成统一的条目块。
+ *
+ * 字段按「通用名 → 值」逐行输出，缺失项自动省略（与 GitHub 单条摘要的
+ * key_info 同一套约定）。X 的 text / likes / retweets 与 PH 的 tagline /
+ * votes / comments 都走这里，模板本身只关心 {{items}} 整块。
+ */
+export function formatBatchItems(items: BatchItemLike[]): string {
+  const asText = (v: unknown): string =>
+    typeof v === 'string' || typeof v === 'number' ? String(v) : ''
+
+  return items
+    .map((item, i) => {
+      const data = (item.rawData ?? {}) as Record<string, unknown>
+      const lines: string[] = [`[${i + 1}] ID: ${item.id}`, `标题: ${item.title || '无'}`]
+
+      // 判定用**原始值**而非字符串化后的值：数值 0 视为「没有」（与历史硬编码
+      // `if (data.stars)` 及 GitHub 单条的省略惯例一致），避免多出「Stars: 0」这类噪音行
+      const push = (label: string, raw: unknown) => {
+        if (!raw) return
+        const text = asText(raw)
+        if (text) lines.push(`${label}: ${text}`)
+      }
+
+      push('作者', data.username ?? data.author)
+      push('描述', data.description)
+      push('标语', data.tagline)
+      push('内容', data.text)
+      push('语言', data.language)
+      push('Stars', data.stars)
+
+      const engagement: string[] = []
+      const stat = (label: string, raw: unknown) => {
+        if (!raw) return
+        const text = asText(raw)
+        if (text) engagement.push(`${label} ${text}`)
+      }
+      stat('点赞', data.likes)
+      stat('转发', data.retweets)
+      stat('票数', data.votes)
+      stat('评论', data.comments)
+      if (engagement.length > 0) lines.push(`互动: ${engagement.join(' · ')}`)
+
+      // 每条以换行收尾：模板里 {{items}} 独占一行，收尾换行保证
+      // 「最后一条」与「要求：」之间仍有空行（与历史硬编码逐字一致）
+      return `${lines.join('\n')}\n`
+    })
+    .join('\n---\n')
+}
+
+/** 组装批量摘要模板的全部变量 */
+export function buildBatchSummaryVars(
+  items: BatchItemLike[],
+  sourceName: string,
+): Record<string, string> {
+  return {
+    source_name: sourceName,
+    count: String(items.length),
+    items: formatBatchItems(items),
+  }
+}
+
+/** 反查：批量模板 key 对应哪个数据源（设置页按 key 取数用） */
+export function getSourceForBatchKey(key: string): string | null {
+  for (const [source, cfg] of Object.entries(BATCH_SUMMARY_TEMPLATES_BY_SOURCE)) {
+    if (cfg.key === key) return source
+  }
+  return null
+}
+
+/** 全部批量模板配置（设置页渲染页签、API 校验 key 用） */
+export function allBatchTemplateConfigs(): BatchSummaryTemplateConfig[] {
+  return Object.values(BATCH_SUMMARY_TEMPLATES_BY_SOURCE)
+}

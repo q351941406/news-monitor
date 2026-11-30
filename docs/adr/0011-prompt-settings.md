@@ -6,7 +6,7 @@
 
 ## 状态
 
-已采纳（第一期：仅 GitHub 单条摘要）
+已采纳（第一期：GitHub 单条摘要；第二期：X / Product Hunt 批量摘要）
 
 ## 背景
 
@@ -55,3 +55,29 @@
 - 批量摘要 / 主题聚合照此键扩展即可（`github-single-summary` 之外加 key + 默认模板）
 - 新增表是纯 additive 迁移（`CREATE TABLE IF NOT EXISTS`），expand-contract 门禁天然通过
 - 约束：模板只管措辞，不管 JSON 输出契约（结构化输出由 `Output.object` schema 保证）
+
+## 第二期：批量摘要按源可配（2026-11-30 追加）
+
+X 与 Product Hunt 的批量摘要在 `buildBatchPrompt` 里共用同一段硬编码 prompt。
+两者内容形态完全不同（推文：正文 + 点赞转发；产品：标语 + 描述 + 票数），
+为 X 调的措辞会同时改变 PH 的产出。故按源拆 key：
+
+- `twitter-batch-summary` / `producthunt-batch-summary`，默认模板逐字等价于原硬编码
+- 源→模板的登记表在 `prompts.ts` 的 `BATCH_SUMMARY_TEMPLATES_BY_SOURCE`；
+  **新增数据源只需加一行**，未登记的源回落通用默认模板（不会静默漏数据）
+- `generateBatchSummary(items, source)` 多一个参数，缓存从单变量改为按 key 的 Map
+- 模板只暴露 `{{source_name}}` / `{{count}}` / `{{items}}` 三个变量：
+  条目排版（缺字段省略、0 值视为无）留在代码里，与 GitHub 单条摘要的
+  `{{readme_block}}` 同一取舍 —— 模板管措辞，代码管 correctness
+
+## 效果测试：批量版（2026-11-30 追加）
+
+`POST /api/admin/prompts/batch-test`，入参只有 `{ key, template, limit? }`：
+
+- **不需要粘链接**：X / PH 一次抓 N 条、没有「单条 URL」的概念，
+  数据直接从库里取该源最近 N 条（默认 20，对齐 X 抓取上限与一次真实富化的量级）
+- 库里 0 条 → **409 + 人话**，不白花 token（不用内置样例冒充真实数据：
+  样例跑出来的「效果」会让人误判模板质量）
+- 返回逐条摘要 + **漏条清单**（模型漏掉哪几条）—— 调模板时最该看见的信息
+- 调用链与生产共用 `runBatchSummaryPrompt`；用量记为 `batchSummaryTest`
+- 设置页改成「一个卡片 + 三个页签」，三套模板的未保存草稿各存各的，切换不丢

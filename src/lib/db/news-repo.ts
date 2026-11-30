@@ -156,6 +156,21 @@ export async function getLastIngestedBySource(): Promise<
   }))
 }
 
+/** 取某源最近的 N 条原始内容（提示词效果测试用：不依赖具体某条 URL） */
+export async function getRecentRawItems(
+  source: string,
+  limit: number,
+): Promise<Array<{ id: string; title: string | null; rawData: unknown }>> {
+  const db = getDb()
+  const rows = await db
+    .select({ id: rawItems.id, title: rawItems.title, rawData: rawItems.rawData })
+    .from(rawItems)
+    .where(eq(rawItems.source, source))
+    .orderBy(desc(rawItems.fetchedAt))
+    .limit(limit)
+  return rows
+}
+
 export async function getArchivedNews(
   opts: ArchiveQuery,
 ): Promise<{ items: NewsItem[]; total: number }> {

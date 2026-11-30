@@ -7,6 +7,7 @@ import {
   GITHUB_SINGLE_SUMMARY_VARIABLES,
   PROMPT_TEMPLATE_MAX_LENGTH,
   validatePromptTemplate,
+  allBatchTemplateConfigs,
 } from '@/lib/prompts'
 import {
   getCustomPromptTemplate,
@@ -20,11 +21,14 @@ import {
  * DELETE /api/admin/prompts?key=github-single-summary（恢复默认）
  *
  * 全部需要管理员 token（/api/admin/* 连 GET 也受保护，见 admin-paths.ts）。
- * 第一期只开放 github-single-summary 一个键：allowlist 拒绝未知键，
- * 后续批量摘要/主题聚合照此键扩展即可。
+ * 已知键来自两处：GitHub 单条摘要 + prompts.ts 里登记的批量模板（按源）。
+ * allowlist 拒绝未知键；新增批量源只需在 BATCH_SUMMARY_TEMPLATES_BY_SOURCE 加一行。
  */
 
-const KNOWN_KEYS = [GITHUB_SINGLE_SUMMARY_KEY] as const
+const KNOWN_KEYS = [
+  GITHUB_SINGLE_SUMMARY_KEY,
+  ...allBatchTemplateConfigs().map((c) => c.key),
+] as const
 type KnownKey = (typeof KNOWN_KEYS)[number]
 
 function resolveKey(raw: string | null): KnownKey | null {
@@ -33,17 +37,15 @@ function resolveKey(raw: string | null): KnownKey | null {
 }
 
 function defaultFor(key: KnownKey): string {
-  switch (key) {
-    case GITHUB_SINGLE_SUMMARY_KEY:
-      return DEFAULT_GITHUB_SINGLE_SUMMARY_TEMPLATE
-  }
+  if (key === GITHUB_SINGLE_SUMMARY_KEY) return DEFAULT_GITHUB_SINGLE_SUMMARY_TEMPLATE
+  const cfg = allBatchTemplateConfigs().find((c) => c.key === key)
+  return cfg?.defaultTemplate ?? DEFAULT_GITHUB_SINGLE_SUMMARY_TEMPLATE
 }
 
 function variablesFor(key: KnownKey) {
-  switch (key) {
-    case GITHUB_SINGLE_SUMMARY_KEY:
-      return GITHUB_SINGLE_SUMMARY_VARIABLES
-  }
+  if (key === GITHUB_SINGLE_SUMMARY_KEY) return GITHUB_SINGLE_SUMMARY_VARIABLES
+  const cfg = allBatchTemplateConfigs().find((c) => c.key === key)
+  return cfg?.variables ?? GITHUB_SINGLE_SUMMARY_VARIABLES
 }
 
 export async function GET(request: NextRequest) {
