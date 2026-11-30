@@ -202,3 +202,71 @@ describe('DELETE /api/admin/prompts', () => {
     expect(mocks.captureException).toHaveBeenCalledOnce()
   })
 })
+
+/**
+ * 批量模板 key（X / PH）
+ *
+ * 关键点：KNOWN_KEYS 是 allowlist，扩展后仍必须拒绝未知键；
+ * 两个批量键要能各自返回自己的默认模板与变量说明，绝不能串台。
+ */
+describe('/api/admin/prompts —— 批量模板 key', () => {
+  const originalToken = process.env.ADMIN_TOKEN
+  beforeEach(() => {
+    process.env.ADMIN_TOKEN = TOKEN
+    vi.clearAllMocks()
+    mocks.getCustomPromptTemplate.mockResolvedValue(null)
+    mocks.saveCustomPromptTemplate.mockResolvedValue(undefined)
+    mocks.deleteCustomPromptTemplate.mockResolvedValue(undefined)
+  })
+  afterEach(() => {
+    if (originalToken === undefined) delete process.env.ADMIN_TOKEN
+    else process.env.ADMIN_TOKEN = originalToken
+  })
+
+  it('GET twitter-batch-summary：返回该键的默认模板与 {{items}} 变量', async () => {
+    const res = await GET(getRequest('twitter-batch-summary', TOKEN))
+    expect(res.status).toBe(200)
+    const data = (await res.json()) as {
+      key: string
+      template: string
+      isCustom: boolean
+      variables: Array<{ name: string }>
+    }
+    expect(data.key).toBe('twitter-batch-summary')
+    expect(data.template).toContain('{{items}}')
+    expect(data.variables.map((v) => v.name)).toContain('items')
+  })
+
+  it('GET producthunt-batch-summary：与 X 各自独立（key 不串台）', async () => {
+    const res = await GET(getRequest('producthunt-batch-summary', TOKEN))
+    const data = (await res.json()) as { key: string; template: string }
+    expect(data.key).toBe('producthunt-batch-summary')
+    expect(data.template).toContain('{{count}}')
+  })
+
+  it('已定制时返回定制内容并标记 isCustom', async () => {
+    mocks.getCustomPromptTemplate.mockResolvedValueOnce('我的 {{items}}')
+    const res = await GET(getRequest('twitter-batch-summary', TOKEN))
+    const data = (await res.json()) as { template: string; isCustom: boolean }
+    expect(data.template).toBe('我的 {{items}}')
+    expect(data.isCustom).toBe(true)
+    expect(mocks.getCustomPromptTemplate).toHaveBeenCalledWith('twitter-batch-summary')
+  })
+
+  it('PUT 批量 key 能存：走同一个 prompt-repo，键正确', async () => {
+    const res = await PUT(putRequest({ key: 'twitter-batch-summary', template: '新模板' }, TOKEN))
+    expect(res.status).toBe(200)
+    expect(mocks.saveCustomPromptTemplate).toHaveBeenCalledWith('twitter-batch-summary', '新模板')
+  })
+
+  it('DELETE 批量 key 恢复默认', async () => {
+    const res = await DELETE(deleteRequest('producthunt-batch-summary', TOKEN))
+    expect(res.status).toBe(200)
+    expect(mocks.deleteCustomPromptTemplate).toHaveBeenCalledWith('producthunt-batch-summary')
+  })
+
+  it('未知键仍被 allowlist 拒绝（扩展不等于放开）', async () => {
+    const res = await GET(getRequest('evil-key', TOKEN))
+    expect(res.status).toBe(400)
+  })
+})
