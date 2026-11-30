@@ -7,6 +7,14 @@ import {
   validatePromptTemplate,
   renderTemplate,
   buildGithubSingleSummaryVars,
+  TWITTER_BATCH_SUMMARY_KEY,
+  PRODUCTHUNT_BATCH_SUMMARY_KEY,
+  DEFAULT_BATCH_SUMMARY_TEMPLATE,
+  getBatchTemplateConfig,
+  getSourceForBatchKey,
+  allBatchTemplateConfigs,
+  formatBatchItems,
+  buildBatchSummaryVars,
 } from '../prompts'
 
 describe('validatePromptTemplate', () => {
@@ -168,5 +176,123 @@ describe('buildGithubSingleSummaryVars —— url 为空串', () => {
       rawData: { url: '' },
     })
     expect(vars.url).toBe('https://github.com/owner/repo')
+  })
+})
+
+// ─── 批量摘要模板（X / Product Hunt）──────────────────────
+
+describe('批量摘要模板 —— 按源分 key', () => {
+  it('两个源的 key 名稳定（存量 ai_prompts 行与 API 共用）', () => {
+    expect(TWITTER_BATCH_SUMMARY_KEY).toBe('twitter-batch-summary')
+    expect(PRODUCTHUNT_BATCH_SUMMARY_KEY).toBe('producthunt-batch-summary')
+  })
+
+  it('按源取配置：已登记源返回各自配置，未登记/空返回 null', () => {
+    expect(getBatchTemplateConfig('twitter')?.key).toBe(TWITTER_BATCH_SUMMARY_KEY)
+    expect(getBatchTemplateConfig('producthunt')?.key).toBe(PRODUCTHUNT_BATCH_SUMMARY_KEY)
+    // 新源未登记 → null，调用方回落到通用默认模板（不会静默漏数据）
+    expect(getBatchTemplateConfig('hackernews')).toBeNull()
+    expect(getBatchTemplateConfig(undefined)).toBeNull()
+  })
+
+  it('key → 源反查：设置页/批量测试用它决定取哪个源的数据', () => {
+    expect(getSourceForBatchKey(TWITTER_BATCH_SUMMARY_KEY)).toBe('twitter')
+    expect(getSourceForBatchKey(PRODUCTHUNT_BATCH_SUMMARY_KEY)).toBe('producthunt')
+    expect(getSourceForBatchKey('github-single-summary')).toBeNull()
+    expect(getSourceForBatchKey('nope')).toBeNull()
+  })
+
+  it('两个源的默认模板默认一致（同一套结构，仅 source_name 不同）', () => {
+    const configs = allBatchTemplateConfigs()
+    expect(configs).toHaveLength(2)
+    expect(configs[0].defaultTemplate).toBe(DEFAULT_BATCH_SUMMARY_TEMPLATE)
+    expect(configs[1].defaultTemplate).toBe(DEFAULT_BATCH_SUMMARY_TEMPLATE)
+  })
+})
+
+describe('formatBatchItems —— 条目排版', () => {
+  it('X 推文：作者/内容/互动都在，ID 与标题行齐全', () => {
+    const out = formatBatchItems([
+      {
+        id: 'x:1',
+        title: '@someone',
+        rawData: { username: 'someone', text: 'hello world', likes: 12, retweets: 3 },
+      },
+    ])
+    expect(out).toContain('[1] ID: x:1')
+    expect(out).toContain('标题: @someone')
+    expect(out).toContain('作者: someone')
+    expect(out).toContain('内容: hello world')
+    expect(out).toContain('互动: 点赞 12 · 转发 3')
+  })
+
+  it('PH 产品：标语/描述/票数/评论都在', () => {
+    const out = formatBatchItems([
+      {
+        id: 'ph:1',
+        title: 'Cool',
+        rawData: {
+          tagline: 'tag',
+          description: 'desc',
+          votes: 88,
+          comments: 5,
+          author: 'maker',
+        },
+      },
+    ])
+    expect(out).toContain('标语: tag')
+    expect(out).toContain('描述: desc')
+    expect(out).toContain('互动: 票数 88 · 评论 5')
+    expect(out).toContain('作者: maker')
+  })
+
+  it('缺失字段不产生空行；0 值也省略（与历史 if(data.x) 一致）', () => {
+    const out = formatBatchItems([{ id: 'x:9', title: null, rawData: { likes: 0, retweets: 0 } }])
+    expect(out).toContain('标题: 无')
+    expect(out).not.toContain('内容:')
+    expect(out).not.toContain('互动:')
+    expect(out).not.toContain('字数:')
+  })
+
+  it('多条之间用 --- 分隔，序号递增', () => {
+    const out = formatBatchItems([
+      { id: 'x:1', title: 'A', rawData: {} },
+      { id: 'x:2', title: 'B', rawData: {} },
+    ])
+    expect(out).toContain('[1] ID: x:1')
+    expect(out).toContain('[2] ID: x:2')
+    expect(out).toContain('---')
+  })
+})
+
+describe('buildBatchSummaryVars —— 变量组装与渲染', () => {
+  it('暴露 source_name / count / items 三个变量', () => {
+    const vars = buildBatchSummaryVars(
+      [
+        { id: 'x:1', title: 'A', rawData: { text: 't' } },
+        { id: 'x:2', title: 'B', rawData: { text: 'u' } },
+      ],
+      'X / Twitter',
+    )
+    expect(vars.source_name).toBe('X / Twitter')
+    expect(vars.count).toBe('2')
+    expect(vars.items).toContain('x:1')
+  })
+
+  it('默认模板渲染后无残留占位符，且保留历史关键约束', () => {
+    const rendered = renderTemplate(
+      DEFAULT_BATCH_SUMMARY_TEMPLATE,
+      buildBatchSummaryVars([{ id: 'x:1', title: 'A', rawData: { text: 'hello' } }], 'X / Twitter'),
+    )
+    expect(rendered).toContain('请用中文详细分析以下 1 条内容。')
+    expect(rendered).toContain('ID: x:1')
+    expect(rendered).toContain('{"results"')
+    expect(rendered).toContain('不要遗漏任何一条')
+    expect(rendered).not.toMatch(/\{\{\s*[A-Za-z0-9_]+\s*\}\}/)
+  })
+
+  it('未登记源用「内容」作 source_name（模板里不出现空串）', () => {
+    const vars = buildBatchSummaryVars([{ id: 'y:1', title: 'A', rawData: {} }], '内容')
+    expect(vars.source_name).toBe('内容')
   })
 })
