@@ -77,6 +77,8 @@ AI 却常照抄标题里的原始大小写（`github:deepseek-ai/DeepGEMM`）—
   某源「有未读内容却一个主题组都没有」→ 立即告警；
   未归组内容卡住超过 24h → 告警
 - 新增 workflow `Content Visibility Check`（每天 3 次 → 红 → Sentry 通知）
+  > 2026-12-19 修订：GitHub 的 Actions 失败邮件无法按仓库关闭，
+  > 巡检已改为 Bark 推送 + run 页面注解，不再以非 0 退出（见 ADR-0013）。
 - 补齐巡检盲区：原有 `check-freshness` 只看「最后入库时间」，
   数据天天有入库时它永远绿，永远发现不了"有数字、没内容"
 
