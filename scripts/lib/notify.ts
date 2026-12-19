@@ -82,11 +82,17 @@ export function writeStepSummary(markdown: string): void {
  */
 export function annotateErrors(items: { title: string; message: string }[]): void {
   for (const { title, message } of items) {
-    console.log(`::error title=${escapeValue(title)}::${escapeValue(message)}`)
+    // title 是 command 的 property，需要额外转义 `:` 与 `,`，否则会被当成分隔符截断
+    console.log(`::error title=${escapeProperty(title)}::${escapeData(message)}`)
   }
 }
 
-/** GitHub workflow command 的转义规则（属性值与消息体通用） */
-function escapeValue(value: string): string {
+/** 消息体转义：`%`、回车、换行 */
+function escapeData(value: string): string {
   return value.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+}
+
+/** 属性值转义：在消息体规则之上，再加 `:` 与 `,` */
+function escapeProperty(value: string): string {
+  return escapeData(value).replace(/:/g, '%3A').replace(/,/g, '%2C')
 }

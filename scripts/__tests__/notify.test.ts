@@ -73,7 +73,9 @@ describe('annotateErrors', () => {
   it('输出 ::error:: 注解并转义换行（注解只影响展示，不会让 run 变红）', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     annotateErrors([{ title: 'visibility:producthunt', message: '第一行\n第二行 100%' }])
-    expect(log).toHaveBeenCalledWith('::error title=visibility:producthunt::第一行%0A第二行 100%25')
+    expect(log).toHaveBeenLastCalledWith(
+      '::error title=visibility%3Aproducthunt::第一行%0A第二行 100%25',
+    )
   })
 })
 
@@ -115,3 +117,5 @@ describe('runUrl', () => {
     expect(runUrl()).toBeNull()
   })
 })
+
+// MARKER_TEST
