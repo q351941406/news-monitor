@@ -9,7 +9,12 @@ name: Content Visibility Check
 #
 # 本巡检把「内容能不能被看到」变成主动推送的指标：
 # 某源有未读内容却一个主题组都没有 / 未读内容卡在未归组超过阈值
-# → 非 0 退出 → workflow 红 → 通知。
+# → Bark 推送 + run 页面 error 注解 + Job Summary。
+#
+# 为什么 run 不再变红（2026-12，ADR-0013）：
+# GitHub Actions 的失败邮件是**账号级**开关，无法按仓库关闭。
+# 巡检每天跑 3 次，用 `exit 1` 换来的「红」= 每天 3 封邮件（近 11 次 run 全失败）。
+# 现在告警走 Bark，run 保持绿色；问题仍能在 run 页面与 Job Summary 里看到。
 on:
   schedule:
     # 每天 3 次：抓取 + 富化各跑一轮之后各查一次
@@ -35,13 +40,5 @@ jobs:
       - name: Check content visibility
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BARK_URL: ${{ secrets.BARK_URL }}
         run: npx tsx scripts/check-visibility.ts
-      - name: Report failure to Sentry
-        if: failure()
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: |
-          npx --yes @sentry/cli send-event \
-            -m "🚨 可展示性巡检失败：存在「徽标有数字、列表没内容」的来源（run ${{ github.run_id }}）" \
-            --log-level error \
-            --fingerprint "news-monitor-visibility-$(date +%F)"

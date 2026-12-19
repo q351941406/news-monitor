@@ -5,7 +5,12 @@ name: Data Freshness Check
 # 管道断了不会有人知道，除非碰巧登进去看。
 # 真实事故：X 断流 57 天、PH 断流 47 天，全程 workflow 绿色、零告警。
 #
-# 本巡检把「新鲜度」变成主动推送：任一源超期 → 非 0 退出 → workflow 红。
+# 本巡检把「新鲜度」变成主动推送：任一源超期 → Bark 推送 + run 页面注解。
+#
+# 为什么 run 不再变红（2026-12，ADR-0013）：
+# GitHub Actions 的失败邮件是**账号级**开关，无法按仓库关闭；
+# 巡检每天 3 次，`exit 1` 只会变成每天 3 封邮件。
+# 现在告警走 Bark，run 保持绿色；问题仍能在 run 页面与 Job Summary 里看到。
 concurrency:
   group: freshness-check
   cancel-in-progress: false
@@ -31,13 +36,5 @@ jobs:
       - name: Check data freshness
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BARK_URL: ${{ secrets.BARK_URL }}
         run: npx tsx scripts/check-freshness.ts
-      - name: Report failure to Sentry
-        if: failure()
-        env:
-          SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
-        run: |
-          npx --yes @sentry/cli send-event \
-            -m "🚨 数据新鲜度巡检失败：存在断流数据源（run ${{ github.run_id }}）" \
-            --log-level error \
-            --fingerprint "news-monitor-freshness-$(date +%F)"
