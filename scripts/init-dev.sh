@@ -19,7 +19,7 @@
 #   --reinstall       强制重装依赖（npm ci）
 #   --no-seed         不写开发种子数据
 #   --reset-db        清空并重建开发数据库（然后重跑迁移 + 种子）
-#   --with-e2e        安装 Playwright Chromium 并做一次生产构建（E2E 就绪）
+#   --with-e2e        安装 Playwright Chromium + 建独立 E2E 空库 + 生产构建（E2E 就绪）
 #   --no-verify       跳过自检（typecheck / lint / 测试）
 #   --status          打印环境状态后退出
 #   --stop            停止本地 PostgreSQL 后退出
@@ -113,6 +113,8 @@ PG_DB="${PG_DB:-news_monitor}"
 PG_PORT_ENV="${PG_PORT:-}"   # 外部显式指定的端口（可选）
 PG_PORT=""                   # 解析后的实际端口；空 = 采用本地 cluster 实际端口（通常 5432）
 PG_VER="" PG_CLUSTER="" PG_CLUSTER_PORT="" PG_STATUS="" PG_OWNER="" PG_DATA="" PG_LOG=""
+E2E_DB=""
+E2E_DATABASE_URL=""
 
 # ---------- 小工具 ----------
 # version_ge A B → A >= B（按版本号排序比较）
@@ -576,10 +578,31 @@ setup_e2e() {
   if [ "$WITH_E2E" != 1 ]; then
     return 0
   fi
-  step "E2E 准备：Playwright Chromium + 生产构建（--with-e2e）"
+  step "E2E 准备：Playwright Chromium + 独立空库 + 生产构建（--with-e2e）"
   npx playwright install --with-deps chromium
+
+  if [ "$REMOTE_DB" = 1 ]; then
+    info "DATABASE_URL 指向远程库：E2E 需要空的已迁移库，请自行准备（见 README）"
+  else
+    # E2E 断言「空库空态」（与 CI 一致），不能跑在有种子数据的开发库上。
+    # 这里单独建一个空的已迁移库 <db>_e2e（每次重建，保证干净）。
+    E2E_DB="${PG_DB}_e2e"
+    E2E_DATABASE_URL="postgresql://${PG_USER}:${PG_PASSWORD}@127.0.0.1:${PG_PORT}/${E2E_DB}"
+    psql_super -v db="$E2E_DB" <<'SQL'
+SELECT format('DROP DATABASE IF EXISTS %I WITH (FORCE)', :'db') \gexec
+SQL
+    psql_super -v db="$E2E_DB" -v owner="$PG_USER" <<'SQL'
+SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'owner') \gexec
+SQL
+    DATABASE_URL="$E2E_DATABASE_URL" npm run db:migrate:ci
+    ok "E2E 独立空库 $E2E_DB 已重建并迁移"
+  fi
+
   npm run build
-  ok "E2E 就绪（npm run test:e2e）"
+  ok "E2E 就绪"
+  if [ -n "$E2E_DATABASE_URL" ]; then
+    info "运行 E2E：DATABASE_URL=\"$E2E_DATABASE_URL\" npm run test:e2e"
+  fi
 }
 
 # ---------- 输出：摘要 / 状态 / 停止 ----------
@@ -601,7 +624,7 @@ print_summary() {
     npm test                            # 单元测试（不依赖数据库）
     npm run test:integration            # 集成测试（自动读 .env.local 的 DATABASE_URL）
     npm run lint && npm run typecheck
-    npm run test:e2e                    # E2E（需 --with-e2e + npm run build）
+    # E2E：先 --with-e2e（Chromium + 独立空库 <db>_e2e + 生产构建），会打印运行命令
     npm run scrape -- --source=github   # 抓取 GitHub Trending（无需凭据；其余源见 .env.local 的 SKIP_SOURCE_*）
 
   运维（本脚本）：

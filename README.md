@@ -137,7 +137,7 @@ bash scripts/init-dev.sh        # 等价：npm run init-dev
 bash scripts/init-dev.sh --status      # 查看当前环境状态
 bash scripts/init-dev.sh --stop        # 停止本地 PostgreSQL
 bash scripts/init-dev.sh --reset-db    # 清空并重建开发库（重跑迁移 + 种子）
-bash scripts/init-dev.sh --with-e2e    # 额外安装 Playwright Chromium + 生产构建（E2E 就绪）
+bash scripts/init-dev.sh --with-e2e    # 额外安装 Chromium + 建独立空库 + 生产构建（E2E 就绪）
 bash scripts/init-dev.sh --no-verify   # 跳过自检加速
 bash scripts/init-dev.sh --help
 ```
@@ -147,6 +147,10 @@ bash scripts/init-dev.sh --help
 ```bash
 npm run dev -- -H 0.0.0.0
 ```
+
+> **E2E**：`--with-e2e` 会安装 Playwright Chromium、重建一个独立的空库 `<db>_e2e` 并做一次生产构建
+> （E2E 与 CI 一样断言「空库空态」，不能跑在有种子数据的开发库上），结束时打印运行命令：
+> `DATABASE_URL=<.env.local 的 URL 换库名为 <db>_e2e> npm run test:e2e`。
 
 ### 方式 B：原生 Node.js
 
