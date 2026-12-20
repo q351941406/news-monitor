@@ -1,7 +1,19 @@
 import { defineConfig } from 'vitest/config'
 import path from 'path'
+import fs from 'fs'
 import { fileURLToPath } from 'url'
+import dotenv from 'dotenv'
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
+// 本地开发：npm run test:integration 直接读 .env.local 里的 DATABASE_URL
+// 只取 DATABASE_URL —— 不能整份注入：.env.local 里的 SKIP_SOURCE_* 等本地开关
+// 会让依赖这些源的端到端链路测试被跳过。CI 显式注入时保持原值不变。
+if (!process.env.DATABASE_URL) {
+  const envLocal = path.resolve(__dirname, '.env.local')
+  if (fs.existsSync(envLocal)) {
+    const parsed = dotenv.parse(fs.readFileSync(envLocal))
+    if (parsed.DATABASE_URL) process.env.DATABASE_URL = parsed.DATABASE_URL
+  }
+}
 export default defineConfig({
   resolve: {
     alias: {

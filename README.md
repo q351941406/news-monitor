@@ -121,7 +121,34 @@ feature ──PR──▶ [Vercel preview + Neon preview 库] ──验收──
 
 ## 本地开发
 
-### 方式 A：原生 Node.js
+### 方式 A：一键初始化脚本（沙盒 / 无 Docker 环境，AI agent 推荐）
+
+```bash
+bash scripts/init-dev.sh        # 等价：npm run init-dev
+```
+
+幂等、非交互，一条命令完成：Node 版本对齐 `.nvmrc`（不满足会自动安装，不需要 nvm）→
+`npm ci` → apt 安装并启动本地 PostgreSQL 16 → 生成 `.env.local`（含随机 `ADMIN_TOKEN`，
+默认跳过需要外部凭据的 Product Hunt / Twitter 源）→ 数据库迁移 → 开发种子数据 →
+自检（typecheck / lint / 单元测试 / 集成测试）。
+
+```bash
+# 常用选项
+bash scripts/init-dev.sh --status      # 查看当前环境状态
+bash scripts/init-dev.sh --stop        # 停止本地 PostgreSQL
+bash scripts/init-dev.sh --reset-db    # 清空并重建开发库（重跑迁移 + 种子）
+bash scripts/init-dev.sh --with-e2e    # 额外安装 Playwright Chromium + 生产构建（E2E 就绪）
+bash scripts/init-dev.sh --no-verify   # 跳过自检加速
+bash scripts/init-dev.sh --help
+```
+
+启动开发服务器（**沙盒里必须监听 `0.0.0.0`**，预览网关才能从 Pod 外访问）：
+
+```bash
+npm run dev -- -H 0.0.0.0
+```
+
+### 方式 B：原生 Node.js
 
 ```bash
 # 安装依赖
@@ -140,7 +167,7 @@ npx tsx scripts/seed-dev.ts
 npm run dev
 ```
 
-### 方式 B：Docker Compose（推荐，新人 onboarding）
+### 方式 C：Docker Compose（有 Docker 时推荐）
 
 ```bash
 # 1. 准备环境变量
