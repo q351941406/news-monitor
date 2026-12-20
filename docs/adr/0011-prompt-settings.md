@@ -63,6 +63,8 @@ X 与 Product Hunt 的批量摘要在 `buildBatchPrompt` 里共用同一段硬�
 为 X 调的措辞会同时改变 PH 的产出。故按源拆 key：
 
 - `twitter-batch-summary` / `producthunt-batch-summary`，默认模板逐字等价于原硬编码
+  > 2026-12-20 修订：X 的 key 改为 `twitter-filter-summary`，模板承担「筛选 + 摘要」
+  > （ADR-0015）；旧 key 退役，`producthunt-batch-summary` 不变。
 - 源→模板的登记表在 `prompts.ts` 的 `BATCH_SUMMARY_TEMPLATES_BY_SOURCE`；
   **新增数据源只需加一行**，未登记的源回落通用默认模板（不会静默漏数据）
 - `generateBatchSummary(items, source)` 多一个参数，缓存从单变量改为按 key 的 Map

@@ -7,9 +7,10 @@ import {
   validatePromptTemplate,
   renderTemplate,
   buildGithubSingleSummaryVars,
-  TWITTER_BATCH_SUMMARY_KEY,
+  TWITTER_FILTER_SUMMARY_KEY,
   PRODUCTHUNT_BATCH_SUMMARY_KEY,
   DEFAULT_BATCH_SUMMARY_TEMPLATE,
+  DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE,
   getBatchTemplateConfig,
   getSourceForBatchKey,
   allBatchTemplateConfigs,
@@ -183,12 +184,12 @@ describe('buildGithubSingleSummaryVars —— url 为空串', () => {
 
 describe('批量摘要模板 —— 按源分 key', () => {
   it('两个源的 key 名稳定（存量 ai_prompts 行与 API 共用）', () => {
-    expect(TWITTER_BATCH_SUMMARY_KEY).toBe('twitter-batch-summary')
+    expect(TWITTER_FILTER_SUMMARY_KEY).toBe('twitter-filter-summary')
     expect(PRODUCTHUNT_BATCH_SUMMARY_KEY).toBe('producthunt-batch-summary')
   })
 
   it('按源取配置：已登记源返回各自配置，未登记/空返回 null', () => {
-    expect(getBatchTemplateConfig('twitter')?.key).toBe(TWITTER_BATCH_SUMMARY_KEY)
+    expect(getBatchTemplateConfig('twitter')?.key).toBe(TWITTER_FILTER_SUMMARY_KEY)
     expect(getBatchTemplateConfig('producthunt')?.key).toBe(PRODUCTHUNT_BATCH_SUMMARY_KEY)
     // 新源未登记 → null，调用方回落到通用默认模板（不会静默漏数据）
     expect(getBatchTemplateConfig('hackernews')).toBeNull()
@@ -196,17 +197,27 @@ describe('批量摘要模板 —— 按源分 key', () => {
   })
 
   it('key → 源反查：设置页/批量测试用它决定取哪个源的数据', () => {
-    expect(getSourceForBatchKey(TWITTER_BATCH_SUMMARY_KEY)).toBe('twitter')
+    expect(getSourceForBatchKey(TWITTER_FILTER_SUMMARY_KEY)).toBe('twitter')
     expect(getSourceForBatchKey(PRODUCTHUNT_BATCH_SUMMARY_KEY)).toBe('producthunt')
     expect(getSourceForBatchKey('github-single-summary')).toBeNull()
     expect(getSourceForBatchKey('nope')).toBeNull()
   })
 
-  it('两个源的默认模板默认一致（同一套结构，仅 source_name 不同）', () => {
+  it('X 默认模板内置「筛选 + 摘要」，PH 保持纯摘要（两源语义不同，不共用默认值）', () => {
     const configs = allBatchTemplateConfigs()
     expect(configs).toHaveLength(2)
-    expect(configs[0].defaultTemplate).toBe(DEFAULT_BATCH_SUMMARY_TEMPLATE)
-    expect(configs[1].defaultTemplate).toBe(DEFAULT_BATCH_SUMMARY_TEMPLATE)
+    expect(getBatchTemplateConfig('twitter')?.defaultTemplate).toBe(
+      DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE,
+    )
+    expect(getBatchTemplateConfig('producthunt')?.defaultTemplate).toBe(
+      DEFAULT_BATCH_SUMMARY_TEMPLATE,
+    )
+    // X：必须明确「怎么筛」和「不收录的不返回」，否则模型会把噪声也摘要出来
+    expect(DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE).toContain('筛选标准')
+    expect(DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE).toContain('丢弃')
+    expect(DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE).toContain('不要出现在结果里')
+    // PH 不受 X 的筛选语义影响
+    expect(DEFAULT_BATCH_SUMMARY_TEMPLATE).not.toContain('筛选标准')
   })
 })
 

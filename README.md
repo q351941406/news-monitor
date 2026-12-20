@@ -26,6 +26,7 @@
 - **GitHub Trending** - 每天自动抓取热门仓库
 - **Product Hunt** - 每 6 小时监控新产品发布
 - **X / Twitter** - 每天追踪科技/AI 相关推文
+- **X 内容 AI 筛选** - 抓取后由大模型一次性判定是否收录并生成摘要，不合格内容不写库（提示词可在设置页调整）
 - **AI 智能分析** - 自动生成摘要和重点
 - **AI 主题聚合** - 队列式增量聚合（新数据优先+最旧补足），带历史主题上下文归并，同名主题稳定复用
 - **AI 用量监控** - 每次模型调用的 token 数/耗时/成败自动埋点，运维仪表盘实时展示
@@ -83,6 +84,7 @@
 GitHub Actions (定时，每轮按序执行)
     ↓
 ① 爬虫脚本 → 存入 raw_items（aggregated_at = NULL，进聚合队列）
+   X 源例外：写入前先做一次 AI 筛选 + 摘要，不合格内容不写库（ADR-0015）
     ↓
 ② AI 处理脚本 → 生成摘要/重点 → 存入 ai_analysis
     ↓
@@ -274,6 +276,8 @@ curl "http://localhost:3000/api/health?deep=1"   # readiness：真实查询 DB
 2. 实现 `NewsSource` 接口
 3. 在 `src/sources/index.ts` 注册
 4. 更新 GitHub Actions workflow
+5. 若该源需要「入库前 AI 筛选」（如 X），在 `src/lib/ingest.ts` 的 `FILTER_ON_INGEST_SOURCES` 登记，
+   并在 `src/lib/prompts.ts` 配置该源的批量提示词（筛选 + 摘要一次完成，见 ADR-0015）
 
 ## 项目结构
 

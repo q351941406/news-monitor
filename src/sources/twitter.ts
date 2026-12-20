@@ -15,42 +15,6 @@ interface Tweet {
   media?: Array<{ type: string; url: string }>
 }
 
-const TECH_KEYWORDS = [
-  'ai',
-  'llm',
-  'gpt',
-  'claude',
-  'openai',
-  'anthropic',
-  '机器学习',
-  '人工智能',
-  'programming',
-  'developer',
-  'coding',
-  '开源',
-  'github',
-  '编程',
-  'startup',
-  'fintech',
-  'crypto',
-  '量化',
-  'trading',
-  'react',
-  'typescript',
-  'python',
-  'rust',
-  'golang',
-  'cloud',
-  'kubernetes',
-  'docker',
-  'devops',
-]
-
-function isTechRelated(text: string): boolean {
-  const lower = text.toLowerCase()
-  return TECH_KEYWORDS.some((kw) => lower.includes(kw))
-}
-
 /**
  * 解析 twitter-cli 的结构化输出。
  *
@@ -240,19 +204,11 @@ export const twitterSource: NewsSource = {
 
     const allTweets = parseTwitterCliOutput(yamlOutput)
     console.log(`  📋 Parsed ${allTweets.length} tweets from twitter-cli`)
-
-    // 关键词过滤
-    const techTweets = allTweets.filter((t) => isTechRelated(t.text)).slice(0, 20)
-
-    if (techTweets.length === 0) {
-      console.log('  ⚠️ No tech-related tweets found')
-      return []
-    }
-
-    console.log(`  🔍 Found ${techTweets.length} tech-related tweets`)
-
+    // 抓取层不做内容判断：是否收录由 AI 一次性判定（筛选 + 摘要，见 ADR-0015）。
+    // 这里保持纯数据转换（ADR-0004）；关键词白名单已移除 ——
+    // `includes('ai')` 会命中 said / wait / email 这类词，既误收又漏收。
     // 构建原始数据
-    const items: RawItem[] = techTweets.map((t) => {
+    const items: RawItem[] = allTweets.map((t) => {
       const media = t.media || []
       const photos = media.filter((m) => m.type === 'photo')
       const videos = media.filter((m) => m.type === 'video')

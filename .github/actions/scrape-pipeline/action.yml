@@ -1,5 +1,5 @@
 name: 'Scrape Pipeline'
-description: 'Scrape a news source into raw_items（摘要与聚合已拆到 enrich.yml，见 ADR-0009）'
+description: 'Scrape a news source into raw_items（普通源摘要与聚合在 enrich.yml；X 的筛选+摘要在抓取时完成，见 ADR-0015）'
 
 inputs:
   source:

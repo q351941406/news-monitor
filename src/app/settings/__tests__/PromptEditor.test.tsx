@@ -485,7 +485,7 @@ describe('PromptEditor —— 分支覆盖', () => {
 })
 
 /**
- * 多页签（GitHub 单条 / X 批量 / PH 批量）
+ * 多页签（GitHub 单条 / X 过滤+摘要 / PH 批量）
  *
  * 关键不变量：
  * - 三套模板各存各的草稿，切页签不丢未保存内容
@@ -507,11 +507,11 @@ describe('PromptEditor —— 批量页签', () => {
       'aria-selected',
       'true',
     )
-    expect(screen.getByRole('tab', { name: 'X 批量' })).toBeInTheDocument()
+    expect(screen.getByRole('tab', { name: 'X 过滤+摘要' })).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: 'PH 批量' })).toBeInTheDocument()
   })
 
-  it('切到 X 批量：按 key 取模板，且没有链接输入框、只有按钮', async () => {
+  it('切到 X 过滤+摘要：按 key 取模板，且没有链接输入框、只有按钮', async () => {
     localStorage.setItem('news_monitor_admin_token', 't')
     const fetchMock = vi.fn()
     fetchMock
@@ -522,7 +522,7 @@ describe('PromptEditor —— 批量页签', () => {
         json: () =>
           Promise.resolve({
             ...payload,
-            key: 'twitter-batch-summary',
+            key: 'twitter-filter-summary',
             template: '批量模板 {{count}}',
             variables: [{ name: 'items', desc: '条目块' }],
           }),
@@ -530,13 +530,13 @@ describe('PromptEditor —— 批量页签', () => {
     vi.stubGlobal('fetch', fetchMock)
     render(<PromptEditor />)
     await screen.findByLabelText(/模板正文/)
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     await waitFor(() => {
       expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe(
         '批量模板 {{count}}',
       )
     })
-    expect(fetchMock.mock.calls[1][0]).toContain('key=twitter-batch-summary')
+    expect(fetchMock.mock.calls[1][0]).toContain('key=twitter-filter-summary')
     // 批量不需要粘链接
     expect(screen.queryByLabelText('测试用 GitHub 仓库链接')).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: '跑一次（20 条）' })).toBeInTheDocument()
@@ -551,7 +551,7 @@ describe('PromptEditor —— 批量页签', () => {
         ok: true,
         status: 200,
         json: () =>
-          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批量默认' }),
+          Promise.resolve({ ...payload, key: 'twitter-filter-summary', template: '批量默认' }),
       })
       .mockResolvedValueOnce({ ok: true, status: 200, json: () => Promise.resolve(payload) })
     vi.stubGlobal('fetch', fetchMock)
@@ -559,7 +559,7 @@ describe('PromptEditor —— 批量页签', () => {
     const githubArea = await screen.findByLabelText(/模板正文/)
     fireEvent.change(githubArea, { target: { value: 'GitHub 草稿' } })
 
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     await waitFor(() => {
       expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('批量默认')
     })
@@ -568,7 +568,7 @@ describe('PromptEditor —— 批量页签', () => {
     await waitFor(() => {
       expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('GitHub 草稿')
     })
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     await waitFor(() => {
       expect((screen.getByLabelText(/模板正文/) as HTMLTextAreaElement).value).toBe('X 草稿')
     })
@@ -583,7 +583,7 @@ describe('PromptEditor —— 批量页签', () => {
         ok: true,
         status: 200,
         json: () =>
-          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批 {{items}}' }),
+          Promise.resolve({ ...payload, key: 'twitter-filter-summary', template: '批 {{items}}' }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -592,6 +592,8 @@ describe('PromptEditor —— 批量页签', () => {
           Promise.resolve({
             sourceName: 'X / Twitter',
             itemCount: 2,
+            dataSource: 'snapshot',
+            snapshotAt: 1_700_000_000_000,
             results: [{ id: 'x:1', title: '@a', summary: '摘要一', details: '详情一' }],
             missing: [{ id: 'x:2', title: '@b' }],
             raw: '{"results":[]}',
@@ -602,7 +604,7 @@ describe('PromptEditor —— 批量页签', () => {
     vi.stubGlobal('fetch', fetchMock)
     render(<PromptEditor />)
     await screen.findByLabelText(/模板正文/)
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     const runBtn = await screen.findByRole('button', { name: '跑一次（20 条）' })
     fireEvent.click(runBtn)
 
@@ -614,10 +616,13 @@ describe('PromptEditor —— 批量页签', () => {
     expect(screen.getByText('详情一')).toBeInTheDocument()
     // 元信息与漏条信号在头部，不再是一段长提示
     expect(screen.getByText(/取 2 条 · 模型返回 1 条/)).toBeInTheDocument()
-    expect(screen.getByText('漏 1 条')).toBeInTheDocument()
+    // X 源的「没返回」= 判定不收录，文案是「过滤」而不是「漏」
+    expect(screen.getByText('过滤 1 条')).toBeInTheDocument()
+    // X 的测试数据来自最近一次抓取快照（含被过滤的原文）
+    expect(screen.getByText(/数据来自最近一次抓取快照/)).toBeInTheDocument()
     expect(screen.getByText('完整批量 prompt')).toBeInTheDocument()
     const sent = JSON.parse(fetchMock.mock.calls[2][1].body as string)
-    expect(sent).toMatchObject({ key: 'twitter-batch-summary', limit: 20 })
+    expect(sent).toMatchObject({ key: 'twitter-filter-summary', limit: 20 })
   })
 
   it('批量结果：点列表切条目，右栏换成对应全文；漏条也能点开看说明', async () => {
@@ -629,7 +634,7 @@ describe('PromptEditor —— 批量页签', () => {
         ok: true,
         status: 200,
         json: () =>
-          Promise.resolve({ ...payload, key: 'twitter-batch-summary', template: '批 {{items}}' }),
+          Promise.resolve({ ...payload, key: 'twitter-filter-summary', template: '批 {{items}}' }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -651,7 +656,7 @@ describe('PromptEditor —— 批量页签', () => {
     vi.stubGlobal('fetch', fetchMock)
     render(<PromptEditor />)
     await screen.findByLabelText(/模板正文/)
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     fireEvent.click(await screen.findByRole('button', { name: '跑一次（20 条）' }))
 
     const nav = await screen.findByRole('navigation', { name: '测试结果条目列表' })
@@ -665,7 +670,7 @@ describe('PromptEditor —— 批量页签', () => {
     // 漏条在列表里标出，点开有明确解释（而不是空白页）
     fireEvent.click(within(nav).getByText('模型未返回'))
     await waitFor(() => {
-      expect(screen.getByText(/模型没有返回这一条的结果/)).toBeInTheDocument()
+      expect(screen.getByText(/说明它被判定为「不收录」/)).toBeInTheDocument()
     })
   })
 
@@ -677,7 +682,7 @@ describe('PromptEditor —— 批量页签', () => {
       .mockResolvedValueOnce({
         ok: true,
         status: 200,
-        json: () => Promise.resolve({ ...payload, key: 'twitter-batch-summary' }),
+        json: () => Promise.resolve({ ...payload, key: 'twitter-filter-summary' }),
       })
       .mockResolvedValueOnce({
         ok: false,
@@ -687,7 +692,7 @@ describe('PromptEditor —— 批量页签', () => {
     vi.stubGlobal('fetch', fetchMock)
     render(<PromptEditor />)
     await screen.findByLabelText(/模板正文/)
-    fireEvent.click(screen.getByRole('tab', { name: 'X 批量' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'X 过滤+摘要' }))
     fireEvent.click(await screen.findByRole('button', { name: '跑一次（20 条）' }))
     await waitFor(() => {
       expect(

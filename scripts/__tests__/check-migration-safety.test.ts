@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync } from 'node:fs'
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { tmpdir } from 'node:os'
 import path from 'node:path'
 import {
   scanMigrationSql,
@@ -133,9 +135,48 @@ describe('check-migration-safety - 对项目真实迁移的回归验证', () => 
 })
 
 describe('check-migration-safety - 改动范围识别', () => {
-  it('对比基线能列出本次改动的迁移文件（无改动时为空数组）', () => {
-    // 用 HEAD 自己作基线：必然没有差异
-    const files = changedMigrationFiles('HEAD', repoRoot)
-    expect(files).toEqual([])
+  it('能列出 committed / 工作区 / 未跟踪三种来源的迁移文件', () => {
+    // 用临时 git 仓库固化行为：直接读本仓库会被「本地正好有一份未提交迁移」干扰
+    const tmp = mkdtempSync(path.join(tmpdir(), 'news-monitor-mig-'))
+    const git = (...args: string[]) => {
+      execFileSync('git', args, { cwd: tmp, stdio: 'ignore' })
+    }
+    try {
+      git('init', '-q')
+      git('config', 'user.email', 'test@example.com')
+      git('config', 'user.name', 'Test')
+      mkdirSync(path.join(tmp, 'drizzle'))
+      writeFileSync(path.join(tmp, 'drizzle', '0000_base.sql'), 'SELECT 1;')
+      git('add', '.')
+      git('commit', '-q', '-m', 'base')
+
+      // 基线 = HEAD：无改动时必须为空数组
+      expect(changedMigrationFiles('HEAD', tmp)).toEqual([])
+
+      // 工作区改动（已跟踪文件）
+      writeFileSync(path.join(tmp, 'drizzle', '0000_base.sql'), 'SELECT 2;')
+      expect(changedMigrationFiles('HEAD', tmp)).toEqual(['drizzle/0000_base.sql'])
+
+      // 未跟踪的新迁移（git diff 看不见，必须由 ls-files --others 兜住）
+      writeFileSync(path.join(tmp, 'drizzle', '0001_new.sql'), 'SELECT 3;')
+      expect(changedMigrationFiles('HEAD', tmp)).toEqual([
+        'drizzle/0000_base.sql',
+        'drizzle/0001_new.sql',
+      ])
+
+      // 已提交的改动（PR 场景：基线是 main）
+      git('add', '.')
+      git('commit', '-q', '-m', 'change')
+      const base = execFileSync('git', ['rev-parse', 'HEAD~1'], {
+        cwd: tmp,
+        encoding: 'utf8',
+      }).trim()
+      expect(changedMigrationFiles(base, tmp)).toEqual([
+        'drizzle/0000_base.sql',
+        'drizzle/0001_new.sql',
+      ])
+    } finally {
+      rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })

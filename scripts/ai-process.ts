@@ -14,6 +14,7 @@ import { createAIService } from '../src/lib/ai-service'
 import { withRunLog } from '@/lib/run-logger'
 import { sources } from '../src/sources'
 import { drainBatches } from './drain'
+import { needsIngestFilter } from '@/lib/ingest'
 const log = logger.child({ script: 'ai-process' })
 // 数据库连接
 function getDb() {
@@ -109,8 +110,14 @@ async function processBatch(source: string): Promise<number> {
     await withRunLog({ source, stage: 'ai-process' }, async () => ({ itemsCount: successCount }))
     return successCount
   }
-  // 其他 source：批量模式（内部分批、重试）
-  const results = await aiService.generateBatchSummary(allItems, source)
+  // 其他 source：批量模式（内部分批、重试）。
+  //
+  // 入库前筛选的源（X）走通用摘要模板，而不是该源的筛选模板：
+  // raw_items 里理应都是「已收录」的内容，这里的积压只可能来自入库时摘要写入失败。
+  // 若再用筛选提示词，模型一旦把某条已入库内容判为不收录，该条会永远留在
+  // 「未分析」队列里被反复重试（enrich 没有删除路径），最终让 run 变红。
+  const promptSource = needsIngestFilter(source) ? undefined : source
+  const results = await aiService.generateBatchSummary(allItems, promptSource)
   if (!results || results.length === 0) {
     console.log('  ❌ No results generated')
     // 有待处理数据却 0 产出 = AI 侧不可用，必须让 run 失败以便告警

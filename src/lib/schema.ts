@@ -51,6 +51,22 @@ export const runLogs = pgTable('run_logs', {
   startedAt: timestamp('started_at').defaultNow().notNull(), // 开始时间
 })
 
+/**
+ * 抓取快照（调试用，不属于内容域）
+ *
+ * 每个源只保留最近一份。用途：设置页「提示词效果测试」需要真实的原始批次——
+ * X 在入库前就由 AI 筛掉了不收录的推文，`raw_items` 里根本看不到它们。
+ * 本表不参与展示 / 计数 / 聚合，下一次抓取直接整行覆盖（upsert）。
+ */
+export const scrapeSnapshots = pgTable('scrape_snapshots', {
+  source: text('source').primaryKey(),
+  capturedAt: bigint('captured_at', { mode: 'number' }).notNull(),
+  itemCount: bigint('item_count', { mode: 'number' }).notNull(),
+  items: jsonb('items').notNull(), // RawItem[] 原样
+})
+export type ScrapeSnapshot = typeof scrapeSnapshots.$inferSelect
+export type NewScrapeSnapshot = typeof scrapeSnapshots.$inferInsert
+
 // 类型导出
 export type RawItem = typeof rawItems.$inferSelect
 export type NewRawItem = typeof rawItems.$inferInsert
