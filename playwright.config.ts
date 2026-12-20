@@ -1,4 +1,13 @@
 import { defineConfig, devices } from '@playwright/test'
+import fs from 'fs'
+import dotenv from 'dotenv'
+
+// 本地开发：npm run test:e2e 直接读 .env.local 的 DATABASE_URL（只取这一个，
+// 避免把 SKIP_SOURCE_* 等本地开关带进测试）。CI 显式注入时保持原值不变。
+if (!process.env.DATABASE_URL && fs.existsSync('.env.local')) {
+  const parsed = dotenv.parse(fs.readFileSync('.env.local'))
+  if (parsed.DATABASE_URL) process.env.DATABASE_URL = parsed.DATABASE_URL
+}
 
 /**
  * Playwright E2E 配置
