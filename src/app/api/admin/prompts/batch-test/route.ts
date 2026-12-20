@@ -9,6 +9,8 @@ import {
   validatePromptTemplate,
 } from '@/lib/prompts'
 import { getRecentRawItems } from '@/lib/db/news-repo'
+import { getScrapeSnapshot } from '@/lib/db/snapshot-repo'
+import { needsIngestFilter } from '@/lib/ingest'
 import { runBatchSummaryPrompt } from '@/lib/ai-service'
 
 /**
@@ -63,8 +65,32 @@ export async function POST(request: NextRequest) {
   const limit = Math.min(Math.max(Math.floor(rawLimit), 1), MAX_LIMIT)
 
   let items: Awaited<ReturnType<typeof getRecentRawItems>>
+  /** 数据来源：X 用「最近一次抓取快照」（含被过滤掉的原文），其余源读 raw_items */
+  let dataSource: 'snapshot' | 'db' = 'db'
+  let snapshotAt: number | null = null
   try {
-    items = await getRecentRawItems(source, limit)
+    if (needsIngestFilter(source)) {
+      const snapshot = await getScrapeSnapshot(source)
+      if (!snapshot || snapshot.items.length === 0) {
+        return NextResponse.json(
+          {
+            error: `还没有 ${
+              getBatchTemplateConfig(source)?.sourceName ?? source
+            } 的抓取快照：先跑一次该源的抓取，再回来测模板（快照包含被过滤掉的原始推文）。`,
+          },
+          { status: 409 },
+        )
+      }
+      items = snapshot.items.slice(0, limit).map((item) => ({
+        id: item.id,
+        title: item.title ?? null,
+        rawData: item.rawData,
+      }))
+      dataSource = 'snapshot'
+      snapshotAt = snapshot.capturedAt
+    } else {
+      items = await getRecentRawItems(source, limit)
+    }
   } catch (err) {
     console.error('[admin/prompts/batch-test] 读库失败:', err)
     Sentry.captureException(err)
@@ -125,6 +151,8 @@ export async function POST(request: NextRequest) {
     source,
     sourceName: getBatchTemplateConfig(source)?.sourceName ?? source,
     itemCount: items.length,
+    dataSource,
+    snapshotAt,
     results: summarized,
     missing,
     raw: result.raw,

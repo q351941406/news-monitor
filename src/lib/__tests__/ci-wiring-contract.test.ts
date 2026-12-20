@@ -51,6 +51,20 @@ describe('CI 接线契约：源码依赖必须在 workflow 中被满足', () => 
     }
   })
 
+  describe('AI 依赖（X 入库前筛选）', () => {
+    it('X 的抓取在入库前调 AI：caller 与 composite action 都要有 AI_*', () => {
+      const workflow = readSourceWorkflow('twitter')
+      const action = fs.readFileSync(PIPELINE_ACTION, 'utf-8')
+      const scrapeStep = action.slice(action.indexOf('Run scraper'))
+      for (const name of ['AI_API_KEY', 'AI_BASE_URL', 'AI_MODEL']) {
+        expect(
+          workflow.includes(`secrets.${name}`),
+          `scrape-twitter.yml 未注入 ${name}（X 的筛选 + 摘要在抓取阶段完成，见 ADR-0015）`,
+        ).toBe(true)
+        expect(scrapeStep.includes(name), `action.yml 的 Run scraper 步骤未透传 ${name}`).toBe(true)
+      }
+    })
+  })
   describe('composite action 透传', () => {
     it('pipeline 将凭据透传给 scrape 步骤', () => {
       const action = fs.readFileSync(PIPELINE_ACTION, 'utf-8')

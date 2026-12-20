@@ -223,8 +223,8 @@ describe('/api/admin/prompts —— 批量模板 key', () => {
     else process.env.ADMIN_TOKEN = originalToken
   })
 
-  it('GET twitter-batch-summary：返回该键的默认模板与 {{items}} 变量', async () => {
-    const res = await GET(getRequest('twitter-batch-summary', TOKEN))
+  it('GET twitter-filter-summary：返回该键的默认模板与 {{items}} 变量', async () => {
+    const res = await GET(getRequest('twitter-filter-summary', TOKEN))
     expect(res.status).toBe(200)
     const data = (await res.json()) as {
       key: string
@@ -232,7 +232,7 @@ describe('/api/admin/prompts —— 批量模板 key', () => {
       isCustom: boolean
       variables: Array<{ name: string }>
     }
-    expect(data.key).toBe('twitter-batch-summary')
+    expect(data.key).toBe('twitter-filter-summary')
     expect(data.template).toContain('{{items}}')
     expect(data.variables.map((v) => v.name)).toContain('items')
   })
@@ -246,17 +246,17 @@ describe('/api/admin/prompts —— 批量模板 key', () => {
 
   it('已定制时返回定制内容并标记 isCustom', async () => {
     mocks.getCustomPromptTemplate.mockResolvedValueOnce('我的 {{items}}')
-    const res = await GET(getRequest('twitter-batch-summary', TOKEN))
+    const res = await GET(getRequest('twitter-filter-summary', TOKEN))
     const data = (await res.json()) as { template: string; isCustom: boolean }
     expect(data.template).toBe('我的 {{items}}')
     expect(data.isCustom).toBe(true)
-    expect(mocks.getCustomPromptTemplate).toHaveBeenCalledWith('twitter-batch-summary')
+    expect(mocks.getCustomPromptTemplate).toHaveBeenCalledWith('twitter-filter-summary')
   })
 
   it('PUT 批量 key 能存：走同一个 prompt-repo，键正确', async () => {
-    const res = await PUT(putRequest({ key: 'twitter-batch-summary', template: '新模板' }, TOKEN))
+    const res = await PUT(putRequest({ key: 'twitter-filter-summary', template: '新模板' }, TOKEN))
     expect(res.status).toBe(200)
-    expect(mocks.saveCustomPromptTemplate).toHaveBeenCalledWith('twitter-batch-summary', '新模板')
+    expect(mocks.saveCustomPromptTemplate).toHaveBeenCalledWith('twitter-filter-summary', '新模板')
   })
 
   it('DELETE 批量 key 恢复默认', async () => {

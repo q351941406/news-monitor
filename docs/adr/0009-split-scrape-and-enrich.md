@@ -78,3 +78,8 @@ scrape-producthunt.yml (每 6 小时)       ┘
 - `scripts/drain.ts`、`scripts/__tests__/drain.test.ts`
 - `.github/workflows/enrich.yml`
 - ADR-0005（队列式增量主题聚合）—— 本 ADR 依赖它提供的 `aggregated_at` 队列语义
+
+## 修订
+
+- 2026-12-20：X / Twitter 单源例外 —— 抓取时一次 AI 调用完成「筛选 + 摘要」，
+  判定不收录的直接不写库；其余源仍按本 ADR 的抓取 / 富化拆分执行。见 ADR-0015。

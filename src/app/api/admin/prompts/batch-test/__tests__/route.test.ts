@@ -4,12 +4,19 @@ import { NextRequest } from 'next/server'
 // mock 外部边界（DB 取数 + AI 调用 + Sentry）：路由只测编排语义
 const mocks = vi.hoisted(() => ({
   getRecentRawItems: vi.fn(),
+  getScrapeSnapshot: vi.fn(),
   runBatchSummaryPrompt: vi.fn(),
   captureException: vi.fn(),
 }))
 
 vi.mock('@/lib/db/news-repo', () => ({
   getRecentRawItems: mocks.getRecentRawItems,
+}))
+vi.mock('@/lib/db/snapshot-repo', () => ({
+  getScrapeSnapshot: mocks.getScrapeSnapshot,
+}))
+vi.mock('@/lib/ingest', () => ({
+  needsIngestFilter: (source: string) => source === 'twitter',
 }))
 vi.mock('@/lib/ai-service', async (importOriginal) => {
   const mod = await importOriginal<typeof import('@/lib/ai-service')>()
@@ -32,7 +39,7 @@ function postRequest(body: unknown, token?: string) {
 }
 
 const goodBody = {
-  key: 'twitter-batch-summary',
+  key: 'twitter-filter-summary',
   template: '分析 {{count}} 条 {{source_name}}：\n{{items}}',
 }
 
@@ -50,6 +57,10 @@ describe('POST /api/admin/prompts/batch-test', () => {
     process.env.AI_API_KEY = 'sk-test'
     vi.clearAllMocks()
     mocks.getRecentRawItems.mockResolvedValue([tweet(1), tweet(2)])
+    mocks.getScrapeSnapshot.mockResolvedValue({
+      items: [tweet(1), tweet(2)],
+      capturedAt: 1_700_000_000_000,
+    })
     mocks.runBatchSummaryPrompt.mockResolvedValue({
       results: [
         { id: 'x:1', summary: 's1', details: 'd1' },
@@ -91,11 +102,13 @@ describe('POST /api/admin/prompts/batch-test', () => {
     expect(mocks.runBatchSummaryPrompt).not.toHaveBeenCalled()
   })
 
-  it('库里 0 条时 409 并点名去跑抓取（不白花 token）', async () => {
-    mocks.getRecentRawItems.mockResolvedValueOnce([])
+  it('X 还没有抓取快照时 409 并点名去跑抓取（不白花 token）', async () => {
+    mocks.getScrapeSnapshot.mockResolvedValueOnce(null)
     const res = await POST(postRequest(goodBody, TOKEN))
     expect(res.status).toBe(409)
-    expect(((await res.json()) as { error: string }).error).toContain('X / Twitter')
+    const error = ((await res.json()) as { error: string }).error
+    expect(error).toContain('X / Twitter')
+    expect(error).toContain('抓取快照')
     expect(mocks.runBatchSummaryPrompt).not.toHaveBeenCalled()
   })
 
@@ -108,16 +121,30 @@ describe('POST /api/admin/prompts/batch-test', () => {
       results: Array<{ id: string; title: string | null; summary: string }>
       missing: unknown[]
       renderedPrompt: string
+      dataSource: string
+      snapshotAt: number | null
     }
     expect(data.source).toBe('twitter')
     expect(data.itemCount).toBe(2)
+    // X 的数据来源是最近一次抓取快照（含被过滤掉的原文），不是 raw_items
+    expect(data.dataSource).toBe('snapshot')
+    expect(data.snapshotAt).toBe(1_700_000_000_000)
+    expect(mocks.getScrapeSnapshot).toHaveBeenCalledWith('twitter')
     // 标题从库内条目还原（模型只回 id + 文本）
     expect(data.results[0]).toMatchObject({ id: 'x:1', title: '@user1', summary: 's1' })
     expect(data.missing).toEqual([])
     // 渲染用的是「当前草稿」，且默认取 20 条
     expect(data.renderedPrompt).toContain('分析 2 条 X / Twitter')
     expect(data.renderedPrompt).toContain('内容: tweet 1')
-    expect(mocks.getRecentRawItems).toHaveBeenCalledWith('twitter', 20)
+    expect(mocks.getRecentRawItems).not.toHaveBeenCalled()
+  })
+  it('非筛选源（PH）仍从 raw_items 取数，并标记数据来源为 db', async () => {
+    const res = await POST(postRequest({ ...goodBody, key: 'producthunt-batch-summary' }, TOKEN))
+    const data = (await res.json()) as { dataSource: string; snapshotAt: number | null }
+    expect(data.dataSource).toBe('db')
+    expect(data.snapshotAt).toBeNull()
+    expect(mocks.getRecentRawItems).toHaveBeenCalledWith('producthunt', 20)
+    expect(mocks.getScrapeSnapshot).not.toHaveBeenCalled()
   })
 
   it('模型漏条时在 missing 里点名（调模板最该看见的信息）', async () => {
@@ -130,15 +157,16 @@ describe('POST /api/admin/prompts/batch-test', () => {
     expect(data.missing).toEqual([{ id: 'x:2', title: '@user2' }])
   })
 
-  it('limit 可调但被夹在 1..50', async () => {
-    await POST(postRequest({ ...goodBody, limit: 999 }, TOKEN))
-    expect(mocks.getRecentRawItems).toHaveBeenLastCalledWith('twitter', 50)
-    await POST(postRequest({ ...goodBody, limit: 0 }, TOKEN))
-    expect(mocks.getRecentRawItems).toHaveBeenLastCalledWith('twitter', 1)
+  it('limit 可调但被夹在 1..50（快照只有 2 条时按实际条数取）', async () => {
+    const high = await POST(postRequest({ ...goodBody, limit: 999 }, TOKEN))
+    expect(((await high.json()) as { itemCount: number }).itemCount).toBe(2)
+    const low = await POST(postRequest({ ...goodBody, limit: 0 }, TOKEN))
+    expect(((await low.json()) as { itemCount: number }).itemCount).toBe(1)
+    expect(mocks.getScrapeSnapshot).toHaveBeenCalledTimes(2)
   })
 
   it('读库失败 500 并上报 Sentry', async () => {
-    mocks.getRecentRawItems.mockRejectedValueOnce(new Error('db down'))
+    mocks.getScrapeSnapshot.mockRejectedValueOnce(new Error('db down'))
     const res = await POST(postRequest(goodBody, TOKEN))
     expect(res.status).toBe(500)
     expect(mocks.captureException).toHaveBeenCalled()

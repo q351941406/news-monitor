@@ -7,7 +7,7 @@ import { getAdminToken, adminFetch } from '@/lib/admin-token'
  * AI 提示词编辑岛（Client Island）
  *
  * - 访客：只读提示 + 管理员登录入口（token 存 localStorage，复用全站约定）
- * - 管理员：按页签切换 GitHub 单条摘要 / X 批量 / Product Hunt 批量，
+ * - 管理员：按页签切换 GitHub 单条摘要 / X 过滤+摘要 / Product Hunt 批量，
  *   各自可查看、编辑、保存、恢复默认，并用草稿跑一次真实效果测试
  * - 无 token 时不发任何请求（公开页别给后端添噪音）
  *
@@ -31,7 +31,7 @@ interface PromptPayload {
  */
 const TABS = [
   { key: 'github-single-summary', label: 'GitHub 单条', test: 'url' as const },
-  { key: 'twitter-batch-summary', label: 'X 批量', test: 'batch' as const },
+  { key: 'twitter-filter-summary', label: 'X 过滤+摘要', test: 'batch' as const },
   { key: 'producthunt-batch-summary', label: 'PH 批量', test: 'batch' as const },
 ]
 const KEY_LABELS: Record<string, string> = Object.fromEntries(TABS.map((t) => [t.key, t.label]))
@@ -56,6 +56,9 @@ interface BatchTestResult {
   raw: string
   renderedPrompt: string
   durationMs: number
+  /** 数据来源：X 为最近一次抓取快照（含被过滤的原文），其余源为库内最近 N 条 */
+  dataSource?: 'snapshot' | 'db'
+  snapshotAt?: number | null
   /** 客户端生成的运行标识：每次测试递增，用作结果面板的 key（换结果即重置选中项） */
   runId: number
 }
@@ -447,10 +450,18 @@ export default function PromptEditor() {
                   </>
                 ) : (
                   <>
+                    {activeKey === 'twitter-filter-summary' && (
+                      <p className="mt-1 text-xs text-amber-700">
+                        X
+                        的模板同时承担筛选：模型没有返回的条目会被判定为「不收录」，抓取时直接不写库。
+                      </p>
+                    )}
                     <p className="mt-1 text-xs text-stone-500">
-                      直接用上方文本框里的模板（未保存也可测）跑一次真实 AI：数据取库里该源最近的{' '}
-                      {BATCH_TEST_SIZE} 条，不用粘链接。 每次测试消耗一次 AI
-                      调用（约等于一次真实富化的 token 量），tokens 计入运维仪表盘的批量摘要测试项。
+                      {activeKey === 'twitter-filter-summary'
+                        ? `直接用上方文本框里的模板（未保存也可测）跑一次真实 AI：数据取最近一次抓取的原始快照（含被过滤掉的推文，取前 ${BATCH_TEST_SIZE} 条），不用粘链接。`
+                        : `直接用上方文本框里的模板（未保存也可测）跑一次真实 AI：数据取库里该源最近的 ${BATCH_TEST_SIZE} 条，不用粘链接。`}{' '}
+                      每次测试消耗一次 AI 调用（约等于一次真实富化的 token 量），tokens
+                      计入运维仪表盘的批量摘要测试项。
                     </p>
                     <div className="mt-3">
                       <button
@@ -551,6 +562,17 @@ export default function PromptEditor() {
  * 上栏是一条横向滑动的「条目条」（不是竖向内滚动）——竖向内滚动
  * 会把某一项正好切成两半，看着像渲染坏了。
  */
+/** 快照时间展示：月-日 时:分（本地时区，够用且不引入依赖） */
+function formatSnapshotTime(ts: number): string {
+  return new Date(ts).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
+}
+
 function BatchResultPanel({ result }: { result: BatchTestResult }) {
   // 漏条也进列表：它是调模板时最该看见的东西，单独排在末尾并标黄
   const rows: Array<{
@@ -567,6 +589,8 @@ function BatchResultPanel({ result }: { result: BatchTestResult }) {
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const active = rows.find((r) => r.id === activeId) ?? rows[0]
   const allReturned = result.missing.length === 0
+  /** X 源的「没返回」= 判定不收录（会被丢弃），不是模型漏条 */
+  const isFiltering = result.sourceName === 'X / Twitter'
 
   const copyId = async (id: string) => {
     try {
@@ -593,6 +617,12 @@ function BatchResultPanel({ result }: { result: BatchTestResult }) {
             {(result.durationMs / 1000).toFixed(1)}s
           </span>
         </div>
+        {result.dataSource === 'snapshot' && result.snapshotAt && (
+          <p className="mt-1 text-xs text-stone-500">
+            数据来自最近一次抓取快照（{formatSnapshotTime(result.snapshotAt)}
+            ，含被过滤的原始推文）
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap gap-1.5">
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium tabular-nums ${
@@ -603,7 +633,9 @@ function BatchResultPanel({ result }: { result: BatchTestResult }) {
               className={`h-1.5 w-1.5 rounded-full ${allReturned ? 'bg-emerald-500' : 'bg-amber-500'}`}
               aria-hidden
             />
-            {allReturned ? '全部返回' : `漏 ${result.missing.length} 条`}
+            {allReturned
+              ? '全部返回'
+              : `${isFiltering ? '过滤' : '漏'} ${result.missing.length} 条`}
           </span>
           <span className="rounded-full bg-stone-100 px-2 py-0.5 text-xs tabular-nums text-stone-600">
             共 {rows.length} 条
@@ -681,8 +713,9 @@ function BatchResultPanel({ result }: { result: BatchTestResult }) {
               {active.missing ? (
                 <p className="mt-3 flex items-start gap-2 rounded-md bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
                   <TriangleAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  模型没有返回这一条的结果。调模板时常见原因是「要求按顺序返回」不够明确，
-                  或分批时该条被截断。
+                  {isFiltering
+                    ? '模型没有返回这一条，说明它被判定为「不收录」（X 源会在抓取时直接丢弃，不写库）。'
+                    : '模型没有返回这一条的结果。调模板时常见原因是「要求按顺序返回」不够明确，或分批时该条被截断。'}
                 </p>
               ) : (
                 <>

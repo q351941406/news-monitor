@@ -145,7 +145,14 @@ export function buildGithubSingleSummaryVars(
 // 未登记的源回落到 DEFAULT_BATCH_SUMMARY_TEMPLATE（与历史硬编码逐字等价），
 // 新增数据源时只需在 BATCH_SUMMARY_TEMPLATES_BY_SOURCE 里加一行。
 
-export const TWITTER_BATCH_SUMMARY_KEY = 'twitter-batch-summary'
+/**
+ * X 的提示词 key。
+ *
+ * 刻意不复用旧的 `twitter-batch-summary`：那个 key 的词义是「批量摘要」，
+ * 生产库若存过定制模板（不含筛选指令），改默认值也压不过它 —— 筛选会静默失效。
+ * 换新 key 让新语义从干净的默认模板开始；旧行留在库里不参与运行时（ADR-0015）。
+ */
+export const TWITTER_FILTER_SUMMARY_KEY = 'twitter-filter-summary'
 export const PRODUCTHUNT_BATCH_SUMMARY_KEY = 'producthunt-batch-summary'
 
 /**
@@ -165,6 +172,28 @@ export const DEFAULT_BATCH_SUMMARY_TEMPLATE = `请用中文详细分析以下 {{
 - 保留原文中的具体数据、技术术语、关键信息
 - 按顺序返回，不要遗漏任何一条`
 
+/**
+ * X / Twitter 的默认模板：**筛选 + 摘要一次完成**（ADR-0015）。
+ *
+ * 与 PH 的默认模板刻意不同：推文是时间线流，噪声比例高，
+ * 而关键词白名单既漏收又误收（`includes('ai')` 会命中 said / wait / email）。
+ * 所以把「要不要收录」交给模型，并在同一轮调用里给收录的条目生成摘要：
+ * 模型没返回的条目 = 判定不收录，抓取管线不会把它写进 raw_items。
+ */
+export const DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE = `请从以下 {{count}} 条推文中，筛选出值得收录的内容，并为收录的每一条生成中文摘要。
+{{items}}
+筛选标准：
+- 收录：AI / 编程 / 开源 / 互联网产品 / 创业 / 硬件 / 科技行业动态，且包含具体信息（工具、模型、论文、数据、经验、明确观点）
+- 丢弃：日常生活、闲聊、情绪发泄、广告、抽奖、求关注、无信息量的短句、纯链接且无可读信息、重复内容
+- 每条独立判断，不要为了凑数而保留；宁可少而准
+只对收录的条目返回结果；判定不收录的条目不要出现在结果里。
+要求：
+- 摘要：一句话概括核心信息（含关键主体与结论）
+- 重点：补充具体细节、数据、观点
+严格按以下 JSON 结构输出（顶层 key 必须是 results）：
+{"results":[{"id":"完整ID","summary":"一句话概括","details":"补充信息"}]}
+- id 必须原样照抄条目中 ID: 后面的完整值
+- 不要编造原文未提供的信息`
 /** 批量摘要模板的变量说明（设置页展示） */
 export const BATCH_SUMMARY_VARIABLES: Array<{ name: string; desc: string }> = [
   { name: 'source_name', desc: '数据源显示名，如「X / Twitter」「Product Hunt」' },
@@ -182,9 +211,9 @@ export interface BatchSummaryTemplateConfig {
 
 export const BATCH_SUMMARY_TEMPLATES_BY_SOURCE: Record<string, BatchSummaryTemplateConfig> = {
   twitter: {
-    key: TWITTER_BATCH_SUMMARY_KEY,
+    key: TWITTER_FILTER_SUMMARY_KEY,
     sourceName: 'X / Twitter',
-    defaultTemplate: DEFAULT_BATCH_SUMMARY_TEMPLATE,
+    defaultTemplate: DEFAULT_TWITTER_BATCH_SUMMARY_TEMPLATE,
     variables: BATCH_SUMMARY_VARIABLES,
   },
   producthunt: {
@@ -205,7 +234,8 @@ export function getBatchTemplateConfig(
 
 export interface BatchItemLike {
   id: string
-  title: string | null
+  /** 可选：Source 层的 RawItem 把 title 定义为可选（有些源确实没有标题） */
+  title?: string | null
   rawData: unknown
 }
 

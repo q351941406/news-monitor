@@ -15,6 +15,7 @@ import {
   DEFAULT_BATCH_SUMMARY_TEMPLATE,
   buildBatchSummaryVars,
   getBatchTemplateConfig,
+  type BatchItemLike,
 } from './prompts'
 import { z } from 'zod'
 
@@ -256,7 +257,7 @@ async function resolveBatchSummaryTemplate(source: string | undefined): Promise<
 
 /** 按源渲染出本批的完整 prompt（生产与设置页效果测试共用同一条链路） */
 export async function buildBatchPromptForSource(
-  items: Array<{ id: string; title: string | null; rawData: unknown }>,
+  items: BatchItemLike[],
   source?: string,
 ): Promise<string> {
   const template = await resolveBatchSummaryTemplate(source)
@@ -464,38 +465,58 @@ export async function runSingleSummaryPrompt(
 }
 
 // ─── Factory ────────────────────────────────────────────
+/**
+ * 批量摘要的「带状态」版本：除了结果，还告诉调用方每个批次是否成功。
+ *
+ * 为什么需要状态：X 源把「模型没返回」当作「不收录」并直接丢弃（ADR-0015）。
+ * 如果调用失败也只返回空数组，一次 AI 故障就会把一整天的候选全部丢掉。
+ * 失败必须与「模型判定全不收录」可区分，由调用方决定「不丢弃、下轮重试」。
+ */
+export interface BatchSummaryRun {
+  results: BatchSummaryResult[]
+  totalBatches: number
+  failedBatches: number
+}
+
+export async function generateBatchSummaryDetailed(
+  items: BatchItemLike[],
+  source?: string,
+): Promise<BatchSummaryRun> {
+  if (items.length === 0) return { results: [], totalBatches: 0, failedBatches: 0 }
+  const model = createClient()
+  const batches = splitBatches(items, (item) => estimateTokens(JSON.stringify(item.rawData)))
+  const results: BatchSummaryResult[] = []
+  let failedBatches = 0
+  for (let i = 0; i < batches.length; i++) {
+    const batch = batches[i]
+    console.log(
+      `  Batch ${i + 1}/${batches.length} (${batch.length} items) [${source ?? 'generic'}]`,
+    )
+    const prompt = await buildBatchPromptForSource(batch, source)
+    const output = await callAIWithRetry(
+      model,
+      batchSchema,
+      prompt,
+      3,
+      MAX_OUTPUT_TOKENS,
+      'batchSummarize',
+    )
+    if (output?.data.results) {
+      results.push(...output.data.results)
+    } else {
+      // 一个批次失败（超时 / 截断 / 非法 JSON）——结果不完整，调用方不得据此丢弃内容
+      failedBatches++
+    }
+  }
+  return { results, totalBatches: batches.length, failedBatches }
+}
 
 export function createAIService(): AIService {
   const model = createClient()
-
   return {
     async generateBatchSummary(items, source) {
-      if (items.length === 0) return []
-
-      const batches = splitBatches(items, (item) => estimateTokens(JSON.stringify(item.rawData)))
-      const allResults: BatchSummaryResult[] = []
-
-      for (let i = 0; i < batches.length; i++) {
-        const batch = batches[i]
-        console.log(
-          `  Batch ${i + 1}/${batches.length} (${batch.length} items) [${source ?? 'generic'}]`,
-        )
-        const prompt = await buildBatchPromptForSource(batch, source)
-
-        const output = await callAIWithRetry(
-          model,
-          batchSchema,
-          prompt,
-          3,
-          MAX_OUTPUT_TOKENS,
-          'batchSummarize',
-        )
-        if (output?.data.results) {
-          allResults.push(...output.data.results)
-        }
-      }
-
-      return allResults
+      const { results } = await generateBatchSummaryDetailed(items, source)
+      return results
     },
 
     async generateSingleSummary(item) {

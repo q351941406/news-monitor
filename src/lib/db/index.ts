@@ -64,6 +64,7 @@ export {
   deleteCustomPromptTemplate,
 } from './prompt-repo'
 export { logRun, getRecentRuns, getDailyStats, getSourceStats, getMetrics } from './run-log-repo'
+export { saveScrapeSnapshot, getScrapeSnapshot, type ScrapeSnapshotData } from './snapshot-repo'
 // 保留类型向后兼容
 export type { RawItem, NewRawItem } from '../schema'
 export type { AIPrompt, NewAIPrompt } from '../schema'

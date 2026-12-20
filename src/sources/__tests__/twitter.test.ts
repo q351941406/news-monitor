@@ -160,14 +160,15 @@ describe('TwitterSource', () => {
     vi.clearAllMocks()
   })
 
-  it('解析真实 CLI 输出并按科技关键词过滤', async () => {
+  it('解析真实 CLI 输出并返回全部推文（是否收录交给 AI）', async () => {
     const items = await twitterSource.fetch()
-    // 真实 fixture 含 4 条：AI / React+GitHub / 午餐(非科技) / Rust → 过滤掉午餐
-    expect(items).toHaveLength(3)
+    // 真实 fixture 含 4 条：AI / React+GitHub / 午餐(非科技) / Rust
+    // 抓取层不再做内容判断：4 条全部返回，筛选发生在入库前的 AI 调用（ADR-0015）
+    expect(items).toHaveLength(4)
     expect(items.every((i) => i.source === 'twitter')).toBe(true)
     expect(items.every((i) => i.id.startsWith('x:'))).toBe(true)
     const texts = items.map((i) => i.rawData.text as string)
-    expect(texts.some((t) => t.includes('lunch'))).toBe(false)
+    expect(texts.some((t) => t.includes('lunch'))).toBe(true)
   })
 
   it('没有 token 时抛错（而非静默返回空）', async () => {
@@ -212,7 +213,7 @@ describe('TwitterSource', () => {
     await expect(twitterSource.fetch()).rejects.toThrow(/返回空输出/)
   })
 
-  it('没有科技相关推文时返回空数组', async () => {
+  it('非科技推文也原样返回（不收录由 AI 判定，不在抓取层丢弃）', async () => {
     vi.mocked(execSync).mockReturnValue(`
 ok: true
 schema_version: '1'
@@ -222,7 +223,9 @@ data:
   author: { name: Normal User, screenName: normal_user }
   metrics: { likes: 5, retweets: 1 }
 `)
-    expect(await twitterSource.fetch()).toHaveLength(0)
+    const items = await twitterSource.fetch()
+    expect(items).toHaveLength(1)
+    expect(items[0].rawData.text).toContain('sunset')
   })
 
   it('有 media 的推文正确解析图片信息', async () => {
@@ -248,9 +251,9 @@ data:
     expect(() => parseTwitterCliOutput(emptyData)).toThrow(/data 为空数组/)
   })
 
-  it('关键词过滤后为空是合法的「没有相关内容」，交由上游兜底而非此处抛错', () => {
-    // 分层原则：解析层只判「CLI 输出可信」，不判「过滤后是否有内容」。
-    // 这条固化「不要为了防断流而把正常空结果也判成故障」。
+  it('解析层不做内容判断：非科技推文照常解析，是否收录交给 AI', () => {
+    // 分层原则：解析层只判「CLI 输出可信」，不判「内容是否值得收录」。
+    // 这条固化「抓取层保持纯数据转换」，内容判断在入库前的 AI 调用里做。
     const allNonTech = [
       'ok: true',
       "schema_version: '1'",

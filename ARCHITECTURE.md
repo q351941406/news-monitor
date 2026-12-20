@@ -8,14 +8,13 @@
     ▼ fetch()     ← 纯数据转换，不写 DB
 src/sources/
     │
-    ▼ storeRawItems()
-src/lib/db/news-repo.ts
+    ├─ GitHub / Product Hunt ─▶ storeRawItems() ───────────▶ raw_items
+    │                              │
+    │                              ▼ enrich：AI 摘要
+    │                         storeAIAnalysis() ──────────▶ ai_analysis
     │
-    ▼ AI 处理
-src/lib/ai-service.ts → generateBatchSummary()
-    │
-    ▼ storeAIAnalysis()
-src/lib/db/ai-repo.ts
+    └─ X / Twitter ─▶ ingestScrapedItems()：一次 AI 调用（筛选 + 摘要，ADR-0015）
+                        └─ 只把收录的条目写入 raw_items + ai_analysis；不合格不写库
     │
     ▼ 主题聚合（队列式增量，每次消费一批）
 getAggregationBatch(source, 100)   ← 新数据优先 + 最旧未聚合补足
