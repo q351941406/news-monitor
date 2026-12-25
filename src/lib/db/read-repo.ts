@@ -5,13 +5,13 @@ import { eq } from 'drizzle-orm'
 import { rawItems } from '../schema'
 import { getDb } from './connection'
 
-/** 标记为已读（同时记下时间戳，供 30 天保留期清理使用） */
+/** 标记为已读（同时记下时间戳） */
 export async function markAsRead(itemId: string): Promise<void> {
   const db = getDb()
   await db.update(rawItems).set({ isRead: true, readAt: Date.now() }).where(eq(rawItems.id, itemId))
 }
 
-/** 标记为未读（清空 read_at：重新变回未读后，保留期计时归零） */
+/** 标记为未读（清空 read_at） */
 export async function markAsUnread(itemId: string): Promise<void> {
   const db = getDb()
   await db.update(rawItems).set({ isRead: false, readAt: null }).where(eq(rawItems.id, itemId))
